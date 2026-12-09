@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schema name="alto" version="1.6">
+    <!-- <pid>!<storage>!<version>, one document per ALTO version -->
+    <field name="id"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        required="true"
+        multiValued="false" />
+    <uniqueKey>id</uniqueKey>
+    <!-- Kramerius PID -->
+    <field name="pid"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false" />
+    <!-- Datastream version ID, such as ALTO.1 -->
+    <field name="version"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false" />
+    <!-- The version the FOXML lists last, which Kramerius serves -->
+    <field name="latest"
+        type="boolean"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false" />
+    <!-- Listed in the FOXML; false for a blob only found in the datastream store -->
+    <field name="referenced"
+        type="boolean"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false"
+        default="false" />
+    <!-- First PID of own_pid_path in the search index; none if the object is not there -->
+    <field name="rootPid"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false" />
+    <!-- own_pid_path without the object itself, from the root down: every own parent, no collections -->
+    <field name="ancestors"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="false"
+        multiValued="true" />
+    <!-- own_model_path in the search index, such as periodical/periodicalvolume/periodicalitem/page -->
+    <field name="ownModelPath"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false" />
+    <!-- Where this ALTO version is: akubra, file, inline or url -->
+    <field name="storage"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false" />
+    <!-- akubra: path relative to the datastream store; file and url: the REF as written in the FOXML; none for inline -->
+    <field name="path"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="false"
+        multiValued="false" />
+    <!-- ok, missing, invalid (not well-formed, see error) or unchecked (url) -->
+    <field name="status"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false" />
+    <!-- SCHEMAVERSION, else the version from the namespace -->
+    <field name="altoVersion"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false" />
+    <!-- softwareName of each processingSoftware in the ALTO header -->
+    <field name="software"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="true" />
+    <!-- softwareVersion of each processingSoftware in the ALTO header -->
+    <field name="softwareVersion"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="true" />
+    <!-- softwareCreator of each processingSoftware in the ALTO header -->
+    <field name="softwareCreator"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="true" />
+    <!-- Each processingSoftware as one value: creator, name and version that are present, joined with spaces -->
+    <field name="softwareFull"
+        type="string"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="true" />
+    <!-- Why the ALTO is invalid -->
+    <field name="error"
+        type="string"
+        indexed="false"
+        stored="true"
+        multiValued="false" />
+    <!-- Modification time of the ALTO file, none for inline -->
+    <field name="fileModified"
+        type="pdate"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false" />
+    <!-- Ingestion/update timestamp -->
+    <field name="timestamp"
+        type="pdate"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false"
+        default="NOW" />
+    <!-- Orphaned flag -->
+    <field name="orphaned"
+        type="boolean"
+        indexed="true"
+        stored="true"
+        docValues="true"
+        multiValued="false"
+        default="false" />
+    <!-- Solr internal versioning field -->
+    <field name="_version_"
+        type="plong"
+        indexed="false"
+        stored="false"
+        docValues="true" />
+    <!-- Types -->
+    <fieldType name="string"
+        class="solr.StrField"
+        sortMissingLast="true" />
+    <fieldType name="pdate"
+        class="solr.DatePointField" />
+    <fieldType name="plong"
+        class="solr.LongPointField" />
+    <fieldType name="boolean"
+        class="solr.BoolField" />
+</schema>

@@ -9,5 +9,6 @@ pluginManagement {
 
 rootProject.name = 'kramerius-mzk-workers'
 
+include 'plugins:alto'
 include 'plugins:external-refs'
 include 'plugins:ndk-import'

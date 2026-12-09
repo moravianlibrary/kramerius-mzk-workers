@@ -18,7 +18,7 @@ By default the image gets every plugin under `plugins/`. To build and ship only 
 
 ```
 make build PLUGINS=ndk-import IMAGE=kramerius-mzk-worker-ndk
-make push PLUGINS=external-refs,ndk-import IMAGE=<registry>/<group>/kramerius-mzk-worker
+make push PLUGINS=alto,external-refs,ndk-import IMAGE=<registry>/<group>/kramerius-mzk-worker
 ```
 
 Only the listed plugins are compiled and tested. An unknown name fails the build and lists the available plugins.
@@ -177,6 +177,91 @@ WARNING: Skipping corrupted object uuid:... (/data/akubra/objectStore/...): org.
 To list them, search the process logs for `Skipping corrupted object`. To check every file, read the whole store with a first or `full` run, or with split runs covering all of it, because incremental runs read only changed files. A run does not check whether the content of a valid FOXML file is correct.
 
 After a successful scan of the whole store (the first run, or `full`), refs the scan did not see get `orphaned=true`, except refs of corrupted objects and ignored datastreams, which it did not check. A ref that comes back resets to `false`. Incremental runs do not flag anything, because they do not read unchanged files. Split runs and `since` runs do not flag anything either, so run `full` without `paths` to flag refs in an existing collection.
+
+### alto
+
+Harvests where every version of each object's `ALTO` datastream is stored, and the ALTO version and processing software from its header, into Solr. One document per version, with `id` `<pid>!<storage>!<version>`, such as `uuid:...!akubra!ALTO.1`. `pid` and `version` (the datastream version ID) are separate fields, and the version the FOXML lists last, which Kramerius serves, has `latest=true`. Filter on `latest:true` to get one ALTO per object, and facet on `pid` with `facet.mincount=2` to find objects with several versions.
+
+The storage is part of the id because one version can be a `file:` reference while a blob of the same version is left in the datastream store. For Akubra the version in the id is the one in the blob id (`uuid:...+ALTO+ALTO.0`), so it matches the blob's file name. `referenced=true` marks versions listed in the FOXML. A FOXML with more than one `ALTO` datastream counts as corrupted.
+
+The FOXML is the only place that says where an ALTO is, so the run walks the object store and reads the content from where the FOXML points. The datastream store is not walked: the path of a managed datastream is computed from its `INTERNAL_ID` the same way Akubra computes it.
+
+| `storage` | ALTO version | `path` |
+|---|---|---|
+| `akubra` | managed, `contentLocation TYPE="INTERNAL_ID"` | Relative to the datastream store, such as `3f/a2/1c/info%3Afedora%2Fuuid%3A...%2FALTO%2FALTO.0` |
+| `file` | `contentLocation` with a `file:` reference, managed or external | The reference as written, such as `file:/data/ndk/alto_0001.xml` |
+| `inline` | `xmlContent` or `binaryContent` in the FOXML | none |
+| `url` | `contentLocation` with any other URL | The URL. Not downloaded, `status` is `unchecked` |
+
+Only the header is parsed: reading stops at the end of `Description`, so the text of the page is never read. `softwareCreator`, `software` and `softwareVersion` hold those parts of every `processingSoftware` there (`OCRProcessing` in ALTO v2 and v3, `Processing` in v4), and `softwareFull` holds each one as a single value, such as `ABBYY ABBYY FineReader Server 14.0`. Use `softwareFull` to tell which version goes with which name when an ALTO lists several. `altoVersion` is the `SCHEMAVERSION` of the root, or else the version from the namespace.
+
+The page's own parents come from the Kramerius search index, because a page's FOXML does not name its parents. For each batch of 500 documents the run asks the search index once for `own_pid_path` and `own_model_path` of their PIDs, with a POST `{!terms f=pid}` query, and indexes:
+
+| Field | Value |
+|---|---|
+| `rootPid` | The first PID of `own_pid_path` |
+| `ancestors` | `own_pid_path` without the page itself, from the root down: every own parent, no collections (`pid_paths` is not used) |
+| `ownModelPath` | `own_model_path`, such as `periodical/periodicalvolume/periodicalitem/page` |
+
+An object missing from the search index, such as a deleted one or one not indexed yet, gets none of them. The fields are as fresh as the ALTO's document: moving an issue to another volume changes only the parents' FOXML, so incremental runs do not update its pages, while a `full` run does.
+
+`status` is `ok`, `missing` (the file does not exist), `invalid` (not well-formed or not ALTO, with the reason in `error`) or `unchecked`. Missing and invalid ALTOs are logged as warnings and end the process as `WARNING`, like corrupted FOXML. Other errors reading the datastream store or a referenced file fail the run.
+
+#### Setup
+
+Worker `configuration.properties`:
+
+```properties
+alto.solrHost=http://<solr>:8983/solr/alto
+# The Kramerius search index, already set on a worker; solrSearchLogin and solrSearchPassword when it needs them
+solrSearchHost=http://<solr>:8983/solr/search
+objectStore.path=/data/akubra/objectStore
+datastreamStore.path=/data/akubra/datastreamStore
+datastreamStore.pattern=##/##/##
+```
+
+`datastreamStore.pattern` must be the pattern Akubra writes with. The worker needs both stores mounted, and every directory that `file:` references point into, or those ALTOs end up `missing`. `legacyfs` is not supported. The collection is created from the configset in `solr/alto`.
+
+Users without `a_process_edit` can only start the process if `plugins/alto/lp.xml` is mounted as `~/.kramerius4/lp.xml` on the Kramerius API pods. One `lp.xml` can list several processes.
+
+#### Running
+
+```json
+{"defid": "alto", "params": {"threads": "6", "skipOlderThan": "2026-11-01T00:00:00Z"}}
+```
+
+`threads`, `full`, `paths` and `since` work as in [external-refs](#external-refs), including [splitting a run](#splitting-a-run), [periodic refresh](#periodic-refresh) with `"defid": "alto"`, and the `__harvest_state__` document.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `skipOlderThan` | none | ISO-8601 instant. ALTO files modified before it are not read again, see below |
+| `scan` | `objects` | `objects` walks the object store; `datastreams` walks the datastream store for blobs no FOXML lists, see [Unreferenced blobs](#unreferenced-blobs) |
+
+`since` and the last successful run select which FOXML files are read. `skipOlderThan` works one level down: the FOXML is still read, so the run still sees an ALTO that moved to another storage, but an `akubra` or `file` ALTO modified before `skipOlderThan` is not opened. Its document gets the current `pid`, `version`, `latest`, `storage`, `path` and `fileModified` with an atomic update, and keeps `status`, `software` and the rest from the run that read it. Use it for a `full` run after an earlier run has read the files, setting it to that run's start time. A file that no earlier run read, but is older than `skipOlderThan`, ends up with a document that has no `status`, so find those with `-status:*`. Inline ALTOs are always read.
+
+An incremental run does not notice a `file:` ALTO that changed while its FOXML stayed the same. A `full` run, without `skipOlderThan` or with a later one, does.
+
+#### Orphans
+
+After a successful scan of the whole object store (the first run, or `full`), documents with `referenced=true` that the scan did not write get `orphaned=true`: the object is gone, or no longer lists that version. ALTOs that `skipOlderThan` skipped are written too, so they are not flagged. Documents of corrupted objects are not flagged. A document that comes back resets to `false`.
+
+#### Unreferenced blobs
+
+The datastream store can hold ALTO blobs that no FOXML lists, such as purged versions or the content of deleted objects. A run with `"scan": "datastreams"` walks the datastream store and indexes them with `referenced=false` and `latest=false`:
+
+```json
+{"defid": "alto", "params": {"scan": "datastreams", "threads": "6"}}
+```
+
+Only blobs named `info:fedora/<pid>/ALTO/<version>` are considered. Whether a FOXML lists a blob comes from this collection, not from the FOXML: for every 500 blobs the run asks Solr for their documents, and leaves alone a blob whose document has `referenced=true` and is not orphaned, because a scan of the object store has read it. Every other blob is read and indexed as unreferenced. Its id is the same `<pid>!akubra!<version>` a FOXML reference to it would get, so a later object scan that finds it listed turns it back into `referenced=true`.
+
+So run it after a full object scan: that scan flags versions the FOXML no longer lists as orphaned, and this one then indexes their blobs as unreferenced. Find them with `referenced:false -orphaned:true`.
+
+- It reads the whole store every time, because a blob becomes unreferenced when its FOXML changes, not the blob itself. `full` and `since` are rejected.
+- `paths` splits it as for the object store, with prefixes relative to the datastream store. Only a run without `paths` flags documents of unreferenced blobs that are gone as `orphaned=true`.
+- `skipOlderThan` does not read again an unreferenced blob that is already indexed and was modified before it. A blob without a document is always read.
+- It does not save `__harvest_state__`, which belongs to the object scan.
+- Invalid ALTOs end the process as `WARNING`, as in the object scan.
 
 ### ndk-import
 

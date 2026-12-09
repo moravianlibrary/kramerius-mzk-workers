@@ -1,0 +1,13 @@
+plugins {
+    id 'java-library'
+    id 'org.ceskaexpedice.processplatform.process' version '1.0.6'
+}
+
+description "ALTO harvest"
+
+processPlugin {
+    spiImplementation='cz.mzk.kramerius.plugin.alto.AltoSPI'
+    profiles = [
+            [profileId: "alto",description: "Harvest where ALTO datastreams are stored and which software made them",jvmArgs: ["-Xms1g","-Xmx4g"]]
+    ]
+}
