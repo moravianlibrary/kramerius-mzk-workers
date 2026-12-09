@@ -1,0 +1,12 @@
+plugins {
+    id 'java-library'
+}
+
+description "taas Java client, vendored from moravianlibrary/tuzka-as-a-service, see VENDORED.md"
+
+dependencies {
+    // Gson comes from the worker libraries (compileOnly in the root build), which load first
+    api 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.github.luben:zstd-jni:1.5.6-4'
+    implementation 'org.apache.commons:commons-compress:1.27.1'
+}

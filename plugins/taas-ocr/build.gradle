@@ -1,0 +1,20 @@
+plugins {
+    id 'java-library'
+    id 'org.ceskaexpedice.processplatform.process' version '1.0.6'
+}
+
+description "OCR of pages with taas into their ALTO and TEXT_OCR"
+
+processPlugin {
+    spiImplementation='cz.mzk.kramerius.plugin.taasocr.TaasOcrSPI'
+    profiles = [
+            [profileId: "taas-ocr",description: "OCR pages with taas and replace their ALTO and TEXT_OCR",jvmArgs: ["-Xms512m","-Xmx2g"]]
+    ]
+    // The worker has these already, and its copies load first
+    excludeDependencies = ['commons-io', 'commons-codec', 'org.apache.commons:commons-lang3']
+}
+
+dependencies {
+    implementation project(":libs:harvest")
+    implementation project(":libs:taas-client")
+}

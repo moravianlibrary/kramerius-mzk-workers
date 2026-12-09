@@ -1,0 +1,9 @@
+<processes>
+    <process>
+        <id>taas-ocr</id>
+        <description>OCR with taas</description>
+        <mainClass>cz.mzk.kramerius.plugin.taasocr.TaasOcrStarter</mainClass>
+        <javaProcessParameters>-Xmx2g -Xms512m -Dfile.encoding=UTF-8</javaProcessParameters>
+        <securedaction>a_rebuild_processing_index</securedaction>
+    </process>
+</processes>

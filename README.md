@@ -18,7 +18,7 @@ By default the image gets every plugin under `plugins/`. To build and ship only 
 
 ```
 make build PLUGINS=ndk-import IMAGE=kramerius-mzk-worker-ndk
-make push PLUGINS=alto,external-refs,object-scan,ndk-import IMAGE=<registry>/<group>/kramerius-mzk-worker
+make push PLUGINS=alto,external-refs,object-scan,taas-ocr,ndk-import IMAGE=<registry>/<group>/kramerius-mzk-worker
 ```
 
 Only the listed plugins are compiled and tested, plus the shared code in `libs/`, which every build tests. An unknown name fails the build and lists the available plugins.
@@ -290,6 +290,50 @@ Without `since` or `full`, the walk starts from the earlier of the two last succ
 If one harvest fails, for example because its Solr is down, the other one still sends its documents and records its run, and the process ends as `FAILED`. If the walk itself stops early or cannot read an object, neither records its run. Problems either harvest reports end the process as `WARNING`.
 
 The [datastream store scan](#unreferenced-blobs) stays an `alto` run with `"scan": "datastreams"`.
+
+### taas-ocr
+
+OCRs pages with [taas](https://github.com/moravianlibrary/tuzka-as-a-service) and replaces their `ALTO` and `TEXT_OCR`, then reindexes them.
+
+#### Setup
+
+Worker `configuration.properties`:
+
+```properties
+taas.url=https://<taas host>
+taas.apiKey=<taas user API key>
+# optional: fail the waiting pages when no result arrives for this long
+taas.resultTimeoutMinutes=30
+```
+
+The process also uses `solrSearchHost` (with `solrSearchLogin` and `solrSearchPassword` if needed) and the Akubra repository with its Hazelcast lock, as configured on every worker. The worker must reach taas and the image server that `IMG_FULL` points to. For `lp.xml`, use `plugins/taas-ocr/lp.xml`.
+
+The taas client is vendored in `libs/taas-client`, see its `VENDORED.md`.
+
+#### Running
+
+```json
+{"defid": "taas-ocr", "params": {"pids": "uuid:...;uuid:...", "domain": "kramarky"}}
+```
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `pids` | required | PIDs separated by `;`, `,` or white space. A page is OCRed itself; any other object stands for every page in its tree of own children (`own_pid_path` in the search index) |
+| `domain` | required | taas domain. It must give both `alto` and `txt` for the API key, which the run checks before the first page |
+| `options` | none | Engine options as a JSON object, such as `{"alto_profile": "basic"}`. taas validates them against the domain's schema |
+| `inFlight` | `32` | How many pages may be submitted and not yet written at a time |
+| `reindex` | `true` | `false` leaves the search index alone |
+
+#### How a run works
+
+1. The PIDs are expanded to pages from the search index. A PID that is not there, or has no pages under it, is reported and skipped.
+2. Each page's `IMG_FULL` is downloaded (or read, if it is managed or a `file:` reference) and submitted to taas labelled with its PID. JPEG, PNG and TIFF are accepted; anything else fails that page.
+3. Results come over the taas WebSocket. Each one replaces the page's `ALTO` (`application/xml`) and `TEXT_OCR` (`text/plain`) with one managed version, through the Kramerius Akubra repository and its lock, the same way the `updateManaged` admin endpoint and AltoEditor do. Earlier versions, whether managed, inline or `file:` references, are removed from the FOXML.
+4. Every 500 written pages, and once more at the end, the run schedules one `new_indexer_index_object` subprocess of type `OBJECT` for all of them. It also does this when the run fails, so every written page gets reindexed.
+
+The processing index holds relations, not ALTO or text, so it does not need a rebuild. The [alto](#alto) index picks the new ALTOs up with its next incremental run, because their FOXML changed.
+
+A page that fails (no image, an OCR error, a failed write, or no result within `taas.resultTimeoutMinutes`) does not stop the run. The process then ends as `WARNING` and logs a `Failed pages:` line with their PIDs separated by `;`, ready for the `pids` of another run. It ends as `FAILED` only if no page could be written.
 
 ### ndk-import
 

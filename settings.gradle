@@ -10,7 +10,9 @@ pluginManagement {
 rootProject.name = 'kramerius-mzk-workers'
 
 include 'libs:harvest'
+include 'libs:taas-client'
 include 'plugins:alto'
 include 'plugins:external-refs'
 include 'plugins:object-scan'
+include 'plugins:taas-ocr'
 include 'plugins:ndk-import'
