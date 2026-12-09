@@ -1,0 +1,5 @@
+plugins {
+    id 'java-library'
+}
+
+description "Object store scan and the harvests that share it"

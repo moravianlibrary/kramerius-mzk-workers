@@ -1,5 +1,7 @@
 *
 !settings.gradle
 !build.gradle
+!libs
 !plugins
+libs/*/build
 plugins/*/build

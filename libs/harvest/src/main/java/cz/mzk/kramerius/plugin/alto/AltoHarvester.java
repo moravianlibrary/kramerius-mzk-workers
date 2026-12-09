@@ -1,5 +1,7 @@
 package cz.mzk.kramerius.plugin.alto;
 
+import cz.mzk.kramerius.harvest.ObjectHarvest;
+import cz.mzk.kramerius.harvest.ObjectScan;
 import org.apache.solr.client.solrj.SolrClient;
 import org.apache.solr.client.solrj.SolrQuery;
 import org.apache.solr.client.solrj.SolrRequest;
@@ -57,7 +59,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.stream.Stream;
 
 /**
  * Harvests where every version of each object's ALTO datastream is stored, and the ALTO version and processing
@@ -95,7 +96,6 @@ public class AltoHarvester {
     static final String STATUS_UNCHECKED = "unchecked";
 
     private static final int BATCH_SIZE = 500;
-    private static final int MAX_QUEUED_TASKS = 10000;
     // File mtimes come from the storage clock, doc timestamps from the Solr clock, the run start from the worker clock
     private static final Duration SINCE_OVERLAP = Duration.ofHours(1);
     // About 30 minutes in total, to outlast a Solr restart or a leader election
@@ -161,38 +161,67 @@ public class AltoHarvester {
      */
     public long harvest(Path objectStoreRoot, int threads, boolean full, Instant modifiedSince, List<String> paths,
                         Instant skipOlderThan) throws IOException, SolrServerException, InterruptedException {
-        requireExistingPaths(objectStoreRoot, paths);
+        return ObjectScan.run(objectStoreRoot, threads, full, modifiedSince, paths, List.of(objectHarvest(skipOlderThan)));
+    }
 
-        Instant runStart = Instant.now();
-        Instant since;
-        if (full) {
-            since = Instant.EPOCH;
-        } else if (modifiedSince != null) {
-            since = modifiedSince.minus(SINCE_OVERLAP);
-        } else {
-            since = lastSuccessfulRun();
-        }
-        boolean wholeStore = paths.isEmpty();
-        LOGGER.info("Harvesting " + (wholeStore ? objectStoreRoot : objectStoreRoot + " " + paths) + " modified since " + since
-                + (skipOlderThan != null ? ", not reading ALTO files modified before " + skipOlderThan : "")
-                + " with " + threads + " threads");
+    /**
+     * For an {@link ObjectScan} that shares the walk with other harvests. One per harvester.
+     *
+     * @param skipOlderThan ALTO files modified before this are not read again, null to read all of them
+     */
+    public ObjectHarvest objectHarvest(Instant skipOlderThan) {
+        return new ObjectHarvest() {
+            private Instant runStart;
+            private Instant since;
+            private boolean wholeStore;
 
-        // When the queue is full, the walking thread reads the file itself, which keeps memory usage bounded
-        ThreadPoolExecutor readers = new ThreadPoolExecutor(threads, threads, 0, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(MAX_QUEUED_TASKS), new ThreadPoolExecutor.CallerRunsPolicy());
-        try {
-            walk(objectStoreRoot, since, paths, skipOlderThan, readers);
-        } finally {
-            readers.shutdown();
-            readers.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
-        }
+            @Override
+            public Instant begin(boolean full, Instant modifiedSince, boolean wholeStore) throws IOException, SolrServerException {
+                this.runStart = Instant.now();
+                this.wholeStore = wholeStore;
+                if (full) {
+                    since = Instant.EPOCH;
+                } else if (modifiedSince != null) {
+                    since = modifiedSince.minus(SINCE_OVERLAP);
+                } else {
+                    since = lastSuccessfulRun();
+                }
+                LOGGER.info("Harvesting ALTOs into " + collection + " from objects modified since " + since
+                        + (skipOlderThan != null ? ", not reading ALTO files modified before " + skipOlderThan : ""));
+                return since;
+            }
+
+            @Override
+            public void object(String pid, Path file, Document foxml) {
+                processObject(pid, file, foxml, skipOlderThan);
+            }
+
+            @Override
+            public void corrupted(String pid, Path file, Exception e) {
+                skipCorrupted(pid, file, e);
+            }
+
+            @Override
+            public boolean solrFailed() {
+                return solrFailed.get();
+            }
+
+            @Override
+            public long end(boolean complete) throws IOException, SolrServerException {
+                return finish(complete, runStart, since, wholeStore);
+            }
+        };
+    }
+
+    private long finish(boolean complete, Instant runStart, Instant since, boolean wholeStore) throws IOException, SolrServerException {
         flush();
 
         if (failed.get() > 0) {
             throw new IOException("Harvest failed: " + failed.get() + " failures after " + processed.get() + " processed objects");
         }
 
-        if (wholeStore) {
+        boolean recorded = complete && wholeStore;
+        if (recorded) {
             SolrInputDocument state = new SolrInputDocument();
             state.addField("id", STATE_DOC_ID);
             state.addField("timestamp", Date.from(runStart));
@@ -204,7 +233,7 @@ public class AltoHarvester {
                 + ", skipped corrupted objects: " + corruptedPids.size());
 
         // After saving the state: failing here must not cost another scan of the whole store
-        if (wholeStore && since.equals(Instant.EPOCH)) {
+        if (recorded && since.equals(Instant.EPOCH)) {
             markOrphaned(runStart.minus(SINCE_OVERLAP), true);
         }
         return corruptedPids.size() + missing.get() + invalid.get();
@@ -226,7 +255,7 @@ public class AltoHarvester {
      */
     public long harvestDatastreamStore(int threads, List<String> paths, Instant skipOlderThan)
             throws IOException, SolrServerException, InterruptedException {
-        requireExistingPaths(datastreamStoreRoot, paths);
+        ObjectScan.requireExistingPaths(datastreamStoreRoot, paths);
 
         Instant runStart = Instant.now();
         boolean wholeStore = paths.isEmpty();
@@ -235,7 +264,7 @@ public class AltoHarvester {
                 + " with " + threads + " threads");
 
         ThreadPoolExecutor readers = new ThreadPoolExecutor(threads, threads, 0, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(MAX_QUEUED_TASKS / BATCH_SIZE), new ThreadPoolExecutor.CallerRunsPolicy());
+                new ArrayBlockingQueue<>(ObjectScan.MAX_QUEUED_TASKS / BATCH_SIZE), new ThreadPoolExecutor.CallerRunsPolicy());
         try {
             walkDatastreamStore(paths, skipOlderThan, readers);
         } finally {
@@ -268,7 +297,7 @@ public class AltoHarvester {
                 if (Files.isHidden(dir)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
-                return dir.equals(datastreamStoreRoot) || dirMayContainPaths(datastreamStoreRoot.relativize(dir).toString(), paths)
+                return dir.equals(datastreamStoreRoot) || ObjectScan.dirMayContainPaths(datastreamStoreRoot.relativize(dir).toString(), paths)
                         ? FileVisitResult.CONTINUE : FileVisitResult.SKIP_SUBTREE;
             }
 
@@ -415,95 +444,17 @@ public class AltoHarvester {
         return ((Date) state.getFieldValue("timestamp")).toInstant().minus(SINCE_OVERLAP);
     }
 
-    /**
-     * A prefix that matches nothing would otherwise end as a successful run that did no work.
-     */
-    private static void requireExistingPaths(Path storeRoot, List<String> paths) throws IOException {
-        if (paths.isEmpty()) {
-            return;
-        }
-        List<String> topLevel;
-        try (Stream<Path> children = Files.list(storeRoot)) {
-            topLevel = children.map(child -> child.getFileName().toString()).toList();
-        }
-        for (String path : paths) {
-            if (topLevel.stream().noneMatch(name -> dirMayContainPaths(name, List.of(path)))) {
-                throw new IllegalArgumentException("Path prefix '" + path + "' matches nothing in " + storeRoot);
-            }
-        }
+    private void skipCorrupted(String pid, Path file, Exception e) {
+        corruptedPids.add(pid);
+        LOGGER.warning("Skipping corrupted object " + pid + " (" + file + "): " + e);
     }
 
-    /**
-     * @param dir directory relative to the store root
-     */
-    static boolean dirMayContainPaths(String dir, List<String> paths) {
-        String withSlash = dir + "/";
-        return paths.isEmpty() || paths.stream().anyMatch(path -> withSlash.startsWith(path) || path.startsWith(withSlash));
-    }
-
-    private void walk(Path storeRoot, Instant since, List<String> paths, Instant skipOlderThan, ThreadPoolExecutor readers)
-            throws IOException {
-        Files.walkFileTree(storeRoot, new SimpleFileVisitor<>() {
-            @Override
-            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
-                if (Files.isHidden(dir)) {
-                    return FileVisitResult.SKIP_SUBTREE;
-                }
-                return dir.equals(storeRoot) || dirMayContainPaths(storeRoot.relativize(dir).toString(), paths)
-                        ? FileVisitResult.CONTINUE : FileVisitResult.SKIP_SUBTREE;
-            }
-
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                if (solrFailed.get()) {
-                    LOGGER.severe("Stopping the walk after a Solr failure");
-                    return FileVisitResult.TERMINATE;
-                }
-                String pid = pidFromFileName(file.getFileName().toString());
-                String relative = storeRoot.relativize(file).toString();
-                boolean selected = paths.isEmpty() || paths.stream().anyMatch(relative::startsWith);
-                if (pid != null && selected && !attrs.lastModifiedTime().toInstant().isBefore(since)) {
-                    readers.execute(() -> processObject(pid, file, skipOlderThan));
-                }
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult visitFileFailed(Path file, IOException e) {
-                failed.incrementAndGet();
-                LOGGER.log(Level.SEVERE, "Failed to visit file: " + file, e);
-                return FileVisitResult.CONTINUE;
-            }
-        });
-    }
-
-    /**
-     * @return the PID of an object file named like info%3Afedora%2Fuuid%3A..., null for any other file
-     */
-    static String pidFromFileName(String fileName) {
-        String[] parts = URLDecoder.decode(fileName, StandardCharsets.UTF_8).split("/");
-        if (parts.length != 2 || !parts[0].equals("info:fedora") || !parts[1].startsWith("uuid:")) {
-            return null;
-        }
-        return parts[1];
-    }
-
-    private void processObject(String pid, Path file, Instant skipOlderThan) {
-        byte[] foxml;
-        try {
-            foxml = Files.readAllBytes(file);
-        } catch (IOException e) {
-            failed.incrementAndGet();
-            LOGGER.log(Level.SEVERE, "Failed to read object: " + pid, e);
-            return;
-        }
-
+    private void processObject(String pid, Path file, Document foxml, Instant skipOlderThan) {
         List<AltoLocation> locations;
         try {
             locations = locate(foxml);
         } catch (Exception e) {
-            corruptedPids.add(pid);
-            LOGGER.warning("Skipping corrupted object " + pid + " (" + file + "): " + e);
+            skipCorrupted(pid, file, e);
             return;
         }
 
@@ -520,10 +471,7 @@ public class AltoHarvester {
         }
         docs.forEach(this::add);
         altos.addAndGet(docs.size());
-        long count = processed.incrementAndGet();
-        if (count % 10000 == 0) {
-            LOGGER.info("Processed objects: " + count);
-        }
+        processed.incrementAndGet();
     }
 
     /**
@@ -557,8 +505,10 @@ public class AltoHarvester {
     List<AltoLocation> locate(byte[] foxml) throws Exception {
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         factory.setNamespaceAware(true);
-        Document document = factory.newDocumentBuilder().parse(new ByteArrayInputStream(foxml));
+        return locate(factory.newDocumentBuilder().parse(new ByteArrayInputStream(foxml)));
+    }
 
+    private List<AltoLocation> locate(Document document) throws Exception {
         Element datastream = null;
         NodeList datastreams = document.getElementsByTagNameNS("*", "datastream");
         for (int i = 0; i < datastreams.getLength(); i++) {

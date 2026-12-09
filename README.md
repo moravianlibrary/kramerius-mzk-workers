@@ -18,10 +18,10 @@ By default the image gets every plugin under `plugins/`. To build and ship only 
 
 ```
 make build PLUGINS=ndk-import IMAGE=kramerius-mzk-worker-ndk
-make push PLUGINS=alto,external-refs,ndk-import IMAGE=<registry>/<group>/kramerius-mzk-worker
+make push PLUGINS=alto,external-refs,object-scan,ndk-import IMAGE=<registry>/<group>/kramerius-mzk-worker
 ```
 
-Only the listed plugins are compiled and tested. An unknown name fails the build and lists the available plugins.
+Only the listed plugins are compiled and tested, plus the shared code in `libs/`, which every build tests. An unknown name fails the build and lists the available plugins.
 
 ## Base image updates
 
@@ -262,6 +262,34 @@ So run it after a full object scan: that scan flags versions the FOXML no longer
 - `skipOlderThan` does not read again an unreferenced blob that is already indexed and was modified before it. A blob without a document is always read.
 - It does not save `__harvest_state__`, which belongs to the object scan.
 - Invalid ALTOs end the process as `WARNING`, as in the object scan.
+
+### object-scan
+
+Runs [external-refs](#external-refs) and the object scan of [alto](#alto) over one walk of the object store, so each FOXML is read and parsed once instead of twice. Use it instead of starting both.
+
+Each harvest writes to its own collection and keeps its own `__harvest_state__`, exactly as when it runs alone, so you can switch between `object-scan` and the separate processes at any time.
+
+#### Setup
+
+The worker needs the setup of both: `externalRefs.solrHost`, `alto.solrHost`, both Akubra stores and `solrSearchHost`. Only Akubra storage is supported. For `lp.xml`, use `plugins/object-scan/lp.xml`.
+
+#### Running
+
+```json
+{"defid": "object-scan", "params": {"threads": "6"}}
+```
+
+| Parameter | Applies to | Meaning |
+|---|---|---|
+| `threads`, `full`, `paths`, `since` | both | As in [external-refs](#external-refs), including [splitting a run](#splitting-a-run) and [periodic refresh](#periodic-refresh) with `"defid": "object-scan"` |
+| `ignoreDs` | external-refs | As in external-refs |
+| `skipOlderThan` | alto | As in alto |
+
+Without `since` or `full`, the walk starts from the earlier of the two last successful runs, and each harvest gets only the objects modified since its own. So the first `object-scan` after only external-refs has run reads the whole store for alto, but external-refs still indexes only what changed.
+
+If one harvest fails, for example because its Solr is down, the other one still sends its documents and records its run, and the process ends as `FAILED`. If the walk itself stops early or cannot read an object, neither records its run. Problems either harvest reports end the process as `WARNING`.
+
+The [datastream store scan](#unreferenced-blobs) stays an `alto` run with `"scan": "datastreams"`.
 
 ### ndk-import
 

@@ -1,0 +1,17 @@
+plugins {
+    id 'java-library'
+    id 'org.ceskaexpedice.processplatform.process' version '1.0.6'
+}
+
+description "External refs and ALTO harvest in one scan of the object store"
+
+processPlugin {
+    spiImplementation='cz.mzk.kramerius.plugin.scan.ObjectScanSPI'
+    profiles = [
+            [profileId: "object-scan",description: "Harvest external refs and ALTOs, reading each object once",jvmArgs: ["-Xms1g","-Xmx4g"]]
+    ]
+}
+
+dependencies {
+    implementation project(":libs:harvest")
+}

@@ -11,3 +11,7 @@ processPlugin {
             [profileId: "alto",description: "Harvest where ALTO datastreams are stored and which software made them",jvmArgs: ["-Xms1g","-Xmx4g"]]
     ]
 }
+
+dependencies {
+    implementation project(":libs:harvest")
+}

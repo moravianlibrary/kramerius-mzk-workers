@@ -1,0 +1,9 @@
+<processes>
+    <process>
+        <id>object-scan</id>
+        <description>External refs and ALTO harvest</description>
+        <mainClass>cz.mzk.kramerius.plugin.scan.ObjectScanStarter</mainClass>
+        <javaProcessParameters>-Xmx4g -Xms1g -Dfile.encoding=UTF-8</javaProcessParameters>
+        <securedaction>a_rebuild_processing_index</securedaction>
+    </process>
+</processes>

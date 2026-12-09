@@ -11,3 +11,7 @@ processPlugin {
             [profileId: "external-refs",description: "Harvest external datastream refs from object store",jvmArgs: ["-Xms1g","-Xmx4g"]]
     ]
 }
+
+dependencies {
+    implementation project(":libs:harvest")
+}

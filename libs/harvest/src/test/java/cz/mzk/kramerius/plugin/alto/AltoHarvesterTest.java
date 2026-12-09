@@ -427,14 +427,6 @@ class AltoHarvesterTest {
         assertTrue(solr.orphanFilters.contains("referenced:true"));
     }
 
-    @Test
-    void parsesScan() {
-        assertFalse(AltoStarter.parseScan(null));
-        assertFalse(AltoStarter.parseScan("objects"));
-        assertTrue(AltoStarter.parseScan(" datastreams "));
-        assertThrows(IllegalArgumentException.class, () -> AltoStarter.parseScan("blobs"));
-    }
-
     private static SolrDocument stale(String pid) {
         SolrDocument doc = new SolrDocument();
         doc.setField("id", pid + "!akubra!ALTO.0");

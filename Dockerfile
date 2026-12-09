@@ -7,13 +7,15 @@ COPY --from=base /usr/local/tomcat/webapps/worker.war /tmp/worker.war
 RUN mkdir /base && cd /base && jar xf /tmp/worker.war WEB-INF/lib WEB-INF/classes
 WORKDIR /src
 COPY settings.gradle build.gradle ./
+COPY libs libs
 COPY plugins plugins
 # Comma-separated plugin directory names; empty builds and ships every plugin under plugins/.
 ARG PLUGINS=""
 RUN set -e; \
     selected=$(echo "${PLUGINS}" | tr ',' ' '); \
     if [ -z "$selected" ]; then selected=$(ls plugins); fi; \
-    tasks=""; \
+    # Shared libraries are tested whatever plugins are selected
+    tasks=$(for lib in $(ls libs); do printf ' :libs:%s:build' "$lib"; done); \
     for plugin in $selected; do \
         if [ ! -f "plugins/$plugin/build.gradle" ]; then \
             echo "Unknown plugin '$plugin'; available: $(ls plugins | tr '\n' ' ')"; exit 1; \

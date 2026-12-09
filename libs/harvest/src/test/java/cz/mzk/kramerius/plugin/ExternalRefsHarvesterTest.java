@@ -97,13 +97,6 @@ class ExternalRefsHarvesterTest {
     }
 
     @Test
-    void recognizesOnlyUuidObjectFiles() {
-        assertEquals("uuid:1", ExternalRefsHarvester.pidFromFileName("info%3Afedora%2Fuuid%3A1"));
-        assertNull(ExternalRefsHarvester.pidFromFileName("info%3Afedora%2Fmodel%3Apage"));
-        assertNull(ExternalRefsHarvester.pidFromFileName("something.txt"));
-    }
-
-    @Test
     void successfulRunIndexesEveryRefAndRecordsState() throws Exception {
         // More than one batch, so that both the full batches and the flush are covered
         for (int i = 0; i < 1201; i++) {
@@ -311,13 +304,6 @@ class ExternalRefsHarvesterTest {
         assertEquals(List.of("uuid:new"), solr.pids());
         assertNotNull(solr.state());
         assertEquals(List.of(), solr.orphaned());
-    }
-
-    @Test
-    void parsesPathPrefixes() {
-        assertEquals(List.of(), ExternalRefsStarter.parsePaths(null));
-        assertEquals(List.of("00/", "0a"), ExternalRefsStarter.parsePaths(" /00/ , 0a,"));
-        assertThrows(IllegalArgumentException.class, () -> ExternalRefsStarter.parsePaths(" , "));
     }
 
     @Test

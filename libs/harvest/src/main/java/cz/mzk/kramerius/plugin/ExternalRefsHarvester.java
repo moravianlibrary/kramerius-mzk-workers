@@ -1,5 +1,7 @@
 package cz.mzk.kramerius.plugin;
 
+import cz.mzk.kramerius.harvest.ObjectHarvest;
+import cz.mzk.kramerius.harvest.ObjectScan;
 import org.apache.solr.client.solrj.SolrClient;
 import org.apache.solr.client.solrj.SolrQuery;
 import org.apache.solr.client.solrj.SolrServerException;
@@ -19,30 +21,22 @@ import javax.xml.xpath.XPathExpression;
 import javax.xml.xpath.XPathFactory;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.FileVisitResult;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.stream.Stream;
+import java.util.stream.Collectors;
 
 /**
  * Harvests the latest contentLocation of externally managed datastreams from FOXML files into Solr.
@@ -68,10 +62,12 @@ public class ExternalRefsHarvester {
 
     public static final Logger LOGGER = Logger.getLogger(ExternalRefsHarvester.class.getName());
 
+    public static final String CONFIG_SOLR_HOST = "externalRefs.solrHost";
+    private static final String DEFAULT_IGNORED_DATASTREAMS = "POLICY";
+
     static final String STATE_DOC_ID = "__harvest_state__";
 
     private static final int BATCH_SIZE = 500;
-    private static final int MAX_QUEUED_TASKS = 10000;
     // File mtimes come from the storage clock, doc timestamps from the Solr clock, the run start from the worker clock
     private static final Duration SINCE_OVERLAP = Duration.ofHours(1);
     // About 30 minutes in total, to outlast a Solr restart or a leader election
@@ -102,6 +98,16 @@ public class ExternalRefsHarvester {
     }
 
     /**
+     * @param ignoreDs comma-separated datastream IDs, null for the default
+     */
+    public static Set<String> parseIgnoredDatastreams(String ignoreDs) {
+        return Arrays.stream((ignoreDs != null ? ignoreDs : DEFAULT_IGNORED_DATASTREAMS).split(","))
+                .map(String::trim)
+                .filter(ds -> !ds.isEmpty())
+                .collect(Collectors.toSet());
+    }
+
+    /**
      * @return the number of skipped corrupted objects
      */
     public long harvest(Path storeRoot, int threads, boolean full) throws IOException, SolrServerException, InterruptedException {
@@ -115,36 +121,64 @@ public class ExternalRefsHarvester {
      */
     public long harvest(Path storeRoot, int threads, boolean full, Instant modifiedSince, List<String> paths)
             throws IOException, SolrServerException, InterruptedException {
-        requireExistingPaths(storeRoot, paths);
+        return ObjectScan.run(storeRoot, threads, full, modifiedSince, paths, List.of(objectHarvest()));
+    }
 
-        Instant runStart = Instant.now();
-        Instant since;
-        if (full) {
-            since = Instant.EPOCH;
-        } else if (modifiedSince != null) {
-            since = modifiedSince.minus(SINCE_OVERLAP);
-        } else {
-            since = lastSuccessfulRun();
-        }
-        boolean wholeStore = paths.isEmpty();
-        LOGGER.info("Harvesting " + (wholeStore ? storeRoot : storeRoot + " " + paths) + " modified since " + since + " with " + threads + " threads");
+    /**
+     * For an {@link ObjectScan} that shares the walk with other harvests. One per harvester.
+     */
+    public ObjectHarvest objectHarvest() {
+        return new ObjectHarvest() {
+            private Instant runStart;
+            private Instant since;
+            private boolean wholeStore;
 
-        // When the queue is full, the walking thread reads the file itself, which keeps memory usage bounded
-        ThreadPoolExecutor readers = new ThreadPoolExecutor(threads, threads, 0, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(MAX_QUEUED_TASKS), new ThreadPoolExecutor.CallerRunsPolicy());
-        try {
-            walk(storeRoot, since, paths, readers);
-        } finally {
-            readers.shutdown();
-            readers.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
-        }
+            @Override
+            public Instant begin(boolean full, Instant modifiedSince, boolean wholeStore) throws IOException, SolrServerException {
+                this.runStart = Instant.now();
+                this.wholeStore = wholeStore;
+                if (full) {
+                    since = Instant.EPOCH;
+                } else if (modifiedSince != null) {
+                    since = modifiedSince.minus(SINCE_OVERLAP);
+                } else {
+                    since = lastSuccessfulRun();
+                }
+                LOGGER.info("Harvesting external refs into " + collection + " from objects modified since " + since);
+                return since;
+            }
+
+            @Override
+            public void object(String pid, Path file, Document foxml) {
+                processObject(pid, file, foxml);
+            }
+
+            @Override
+            public void corrupted(String pid, Path file, Exception e) {
+                skipCorrupted(pid, file, e);
+            }
+
+            @Override
+            public boolean solrFailed() {
+                return solrFailed.get();
+            }
+
+            @Override
+            public long end(boolean complete) throws IOException, SolrServerException {
+                return finish(complete, runStart, since, wholeStore);
+            }
+        };
+    }
+
+    private long finish(boolean complete, Instant runStart, Instant since, boolean wholeStore) throws IOException, SolrServerException {
         flush();
 
         if (failed.get() > 0) {
             throw new IOException("Harvest failed: " + failed.get() + " failures after " + processed.get() + " processed objects");
         }
 
-        if (wholeStore) {
+        boolean recorded = complete && wholeStore;
+        if (recorded) {
             SolrInputDocument state = new SolrInputDocument();
             state.addField("id", STATE_DOC_ID);
             state.addField("timestamp", Date.from(runStart));
@@ -154,7 +188,7 @@ public class ExternalRefsHarvester {
         LOGGER.info("Harvest finished, processed objects: " + processed.get() + ", skipped corrupted objects: " + corruptedPids.size());
 
         // After saving the state: failing here must not cost another scan of the whole store
-        if (wholeStore && since.equals(Instant.EPOCH)) {
+        if (recorded && since.equals(Instant.EPOCH)) {
             markOrphaned(runStart.minus(SINCE_OVERLAP));
         }
         return corruptedPids.size();
@@ -210,109 +244,33 @@ public class ExternalRefsHarvester {
         return ((Date) state.getFieldValue("timestamp")).toInstant().minus(SINCE_OVERLAP);
     }
 
-    /**
-     * A prefix that matches nothing would otherwise end as a successful run that did no work.
-     */
-    private static void requireExistingPaths(Path storeRoot, List<String> paths) throws IOException {
-        if (paths.isEmpty()) {
-            return;
-        }
-        List<String> topLevel;
-        try (Stream<Path> children = Files.list(storeRoot)) {
-            topLevel = children.map(child -> child.getFileName().toString()).toList();
-        }
-        for (String path : paths) {
-            if (topLevel.stream().noneMatch(name -> dirMayContainPaths(name, List.of(path)))) {
-                throw new IllegalArgumentException("Path prefix '" + path + "' matches nothing in " + storeRoot);
-            }
-        }
+    private void skipCorrupted(String pid, Path file, Exception e) {
+        corruptedPids.add(pid);
+        LOGGER.warning("Skipping corrupted object " + pid + " (" + file + "): " + e);
     }
 
-    /**
-     * @param dir directory relative to the store root
-     */
-    static boolean dirMayContainPaths(String dir, List<String> paths) {
-        String withSlash = dir + "/";
-        return paths.isEmpty() || paths.stream().anyMatch(path -> withSlash.startsWith(path) || path.startsWith(withSlash));
-    }
-
-    private void walk(Path storeRoot, Instant since, List<String> paths, ThreadPoolExecutor readers) throws IOException {
-        Files.walkFileTree(storeRoot, new SimpleFileVisitor<>() {
-            @Override
-            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
-                if (Files.isHidden(dir)) {
-                    return FileVisitResult.SKIP_SUBTREE;
-                }
-                return dir.equals(storeRoot) || dirMayContainPaths(storeRoot.relativize(dir).toString(), paths)
-                        ? FileVisitResult.CONTINUE : FileVisitResult.SKIP_SUBTREE;
-            }
-
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                if (solrFailed.get()) {
-                    LOGGER.severe("Stopping the walk after a Solr failure");
-                    return FileVisitResult.TERMINATE;
-                }
-                String pid = pidFromFileName(file.getFileName().toString());
-                String relative = storeRoot.relativize(file).toString();
-                boolean selected = paths.isEmpty() || paths.stream().anyMatch(relative::startsWith);
-                if (pid != null && selected && !attrs.lastModifiedTime().toInstant().isBefore(since)) {
-                    readers.execute(() -> processObject(pid, file));
-                }
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult visitFileFailed(Path file, IOException e) {
-                failed.incrementAndGet();
-                LOGGER.log(Level.SEVERE, "Failed to visit file: " + file, e);
-                return FileVisitResult.CONTINUE;
-            }
-        });
-    }
-
-    /**
-     * @return the PID of an object file named like info%3Afedora%2Fuuid%3A..., null for any other file
-     */
-    static String pidFromFileName(String fileName) {
-        String[] parts = URLDecoder.decode(fileName, StandardCharsets.UTF_8).split("/");
-        if (parts.length != 2 || !parts[0].equals("info:fedora") || !parts[1].startsWith("uuid:")) {
-            return null;
-        }
-        return parts[1];
-    }
-
-    private void processObject(String pid, Path file) {
-        byte[] foxml;
-        try {
-            foxml = Files.readAllBytes(file);
-        } catch (IOException e) {
-            failed.incrementAndGet();
-            LOGGER.log(Level.SEVERE, "Failed to read object: " + pid, e);
-            return;
-        }
-
+    private void processObject(String pid, Path file, Document foxml) {
         List<SolrInputDocument> docs;
         try {
             docs = extractRefs(pid, foxml);
         } catch (Exception e) {
-            corruptedPids.add(pid);
-            LOGGER.warning("Skipping corrupted object " + pid + " (" + file + "): " + e);
+            skipCorrupted(pid, file, e);
             return;
         }
 
         for (SolrInputDocument doc : docs) {
             add(doc);
         }
-        long count = processed.incrementAndGet();
-        if (count % 10000 == 0) {
-            LOGGER.info("Processed objects: " + count);
-        }
+        processed.incrementAndGet();
     }
 
     List<SolrInputDocument> extractRefs(String pid, byte[] foxml) throws Exception {
-        Document document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new ByteArrayInputStream(foxml));
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        return extractRefs(pid, factory.newDocumentBuilder().parse(new ByteArrayInputStream(foxml)));
+    }
 
+    private List<SolrInputDocument> extractRefs(String pid, Document document) throws Exception {
         XPath xpath = XPathFactory.newInstance().newXPath();
         XPathExpression dsExpr = xpath.compile("//*[local-name()='datastream' and @CONTROL_GROUP='E']");
         XPathExpression refExpr = xpath.compile(
