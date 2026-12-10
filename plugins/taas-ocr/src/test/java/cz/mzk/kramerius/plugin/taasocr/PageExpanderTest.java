@@ -64,6 +64,14 @@ class PageExpanderTest {
     }
 
     @Test
+    void reindexesUnlessToldNotTo() {
+        assertTrue(TaasOcrStarter.parseReindex(null));
+        assertTrue(TaasOcrStarter.parseReindex(" True "));
+        assertFalse(TaasOcrStarter.parseReindex("false"));
+        assertThrows(IllegalArgumentException.class, () -> TaasOcrStarter.parseReindex("no"));
+    }
+
+    @Test
     void requiresADomainWithAltoAndText() {
         List<DomainInfo> domains = List.of(
                 new DomainInfo("kramarky", null, null, List.of("alto", "txt"), null, null),

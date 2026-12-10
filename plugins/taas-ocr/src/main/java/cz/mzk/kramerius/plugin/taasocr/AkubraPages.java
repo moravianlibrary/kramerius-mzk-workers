@@ -37,6 +37,7 @@ final class AkubraPages implements OcrRun.Images, OcrRun.Store, AutoCloseable {
 
     private final AkubraRepository repository = Guice.createInjector(new RepoModule()).getInstance(AkubraRepository.class);
     private final ImageUrlRewrite urlRewrite;
+    private volatile boolean lockReady;
     private final HttpClient http = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(30))
@@ -112,6 +113,24 @@ final class AkubraPages implements OcrRun.Images, OcrRun.Store, AutoCloseable {
      */
     @Override
     public void write(String pid, byte[] alto, byte[] txt) {
+        if (!lockReady) {
+            // Akubra publishes its Hazelcast client before connecting it, so a second thread that takes its first lock
+            // meanwhile gets a NullPointerException. The first write goes alone, the rest wait until it is through.
+            synchronized (this) {
+                if (!lockReady) {
+                    try {
+                        replace(pid, alto, txt);
+                    } finally {
+                        lockReady = true;
+                    }
+                    return;
+                }
+            }
+        }
+        replace(pid, alto, txt);
+    }
+
+    private void replace(String pid, byte[] alto, byte[] txt) {
         repository.updateManagedDatastream(pid, ALTO_DATASTREAM, ALTO_MIMETYPE, new ByteArrayInputStream(alto));
         repository.updateManagedDatastream(pid, TEXT_DATASTREAM, TEXT_MIMETYPE, new ByteArrayInputStream(txt));
     }

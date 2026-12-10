@@ -39,7 +39,8 @@ public class TaasOcrStarter {
             @ParameterName("options") String options,
             // String, because the worker cannot instantiate an omitted Integer parameter
             @ParameterName("inFlight") String inFlight,
-            @ParameterName("reindex") Boolean reindex
+            // String, because the worker passes an omitted Boolean as false, and the default is true
+            @ParameterName("reindex") String reindex
     ) throws IOException, SolrServerException, InterruptedException {
         List<String> inputPids = PageExpander.parsePids(pids);
         Map<String, Object> engineOptions = parseOptions(options);
@@ -47,7 +48,7 @@ public class TaasOcrStarter {
         if (window < 1) {
             throw new IllegalArgumentException("Parameter 'inFlight' must be at least 1: " + inFlight);
         }
-        boolean reindexPages = !Boolean.FALSE.equals(reindex);
+        boolean reindexPages = parseReindex(reindex);
         String url = ProcessSupport.requiredProperty(CONFIG_URL);
         String apiKey = ProcessSupport.requiredProperty(CONFIG_API_KEY);
         Duration resultTimeout = Duration.ofMinutes(KConfiguration.getInstance().getConfiguration()
@@ -106,6 +107,16 @@ public class TaasOcrStarter {
         payload.put("title", "taas OCR");
         PluginContextHolder.getContext().scheduleSubProcess(new ScheduleSubProcess(INDEXER, payload));
         LOGGER.info("Scheduled reindexing of " + pids.size() + " pages");
+    }
+
+    static boolean parseReindex(String reindex) {
+        if (reindex == null || reindex.isBlank() || reindex.trim().equalsIgnoreCase("true")) {
+            return true;
+        }
+        if (reindex.trim().equalsIgnoreCase("false")) {
+            return false;
+        }
+        throw new IllegalArgumentException("Parameter 'reindex' must be 'true' or 'false': '" + reindex + "'");
     }
 
     /**
