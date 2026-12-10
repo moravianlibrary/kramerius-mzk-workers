@@ -24,7 +24,11 @@ class ObjectScanTest {
     Path store;
 
     private void object(String uuid, String content, Instant modified) throws IOException {
-        Path dir = Files.createDirectories(store.resolve("00/11"));
+        object("00/11", uuid, content, modified);
+    }
+
+    private void object(String dirPath, String uuid, String content, Instant modified) throws IOException {
+        Path dir = Files.createDirectories(store.resolve(dirPath));
         Path file = Files.writeString(dir.resolve("info%3Afedora%2Fuuid%3A" + uuid), content);
         Files.setLastModifiedTime(file, FileTime.from(modified));
     }
@@ -37,7 +41,7 @@ class ObjectScanTest {
         FakeHarvest all = new FakeHarvest(Instant.EPOCH);
         FakeHarvest recent = new FakeHarvest(now.minus(Duration.ofDays(1)));
 
-        long problems = ObjectScan.run(store, 2, false, null, List.of(), List.of(all, recent));
+        long problems = ObjectScan.run(store, new ScanThreads(2, 2), false, null, List.of(), List.of(all, recent));
 
         assertEquals(0, problems);
         assertEquals(List.of("uuid:new", "uuid:old"), all.sortedObjects());
@@ -47,12 +51,29 @@ class ObjectScanTest {
     }
 
     @Test
+    void walksEveryTopLevelDirectoryInParallel() throws Exception {
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            String dir = String.format("%02x", i);
+            object(dir + "/11", "in-" + dir, FOXML, Instant.now());
+            expected.add("uuid:in-" + dir);
+        }
+        object(".hidden/11", "hidden", FOXML, Instant.now());
+        FakeHarvest harvest = new FakeHarvest(Instant.EPOCH);
+
+        ObjectScan.run(store, new ScanThreads(4, 4), false, null, List.of(), List.of(harvest));
+
+        assertEquals(expected, harvest.sortedObjects());
+        assertEquals(List.of(true), harvest.ends);
+    }
+
+    @Test
     void corruptedFoxmlGoesToEveryHarvest() throws Exception {
         object("broken", "<digitalObject", Instant.now());
         FakeHarvest first = new FakeHarvest(Instant.EPOCH);
         FakeHarvest second = new FakeHarvest(Instant.EPOCH);
 
-        ObjectScan.run(store, 1, false, null, List.of(), List.of(first, second));
+        ObjectScan.run(store, new ScanThreads(1, 1), false, null, List.of(), List.of(first, second));
 
         assertEquals(List.of("uuid:broken"), first.corrupted);
         assertEquals(List.of("uuid:broken"), second.corrupted);
@@ -67,7 +88,7 @@ class ObjectScanTest {
         FakeHarvest other = new FakeHarvest(Instant.EPOCH);
 
         IOException e = assertThrows(IOException.class,
-                () -> ObjectScan.run(store, 1, false, null, List.of(), List.of(failing, other)));
+                () -> ObjectScan.run(store, new ScanThreads(1, 1), false, null, List.of(), List.of(failing, other)));
 
         assertEquals("Solr is down", e.getMessage());
         // The walk was complete, so the other harvest records its run
@@ -83,7 +104,7 @@ class ObjectScanTest {
         failing.solrFailed = true;
         FakeHarvest other = new FakeHarvest(Instant.EPOCH);
 
-        ObjectScan.run(store, 1, false, null, List.of(), List.of(failing, other));
+        ObjectScan.run(store, new ScanThreads(1, 1), false, null, List.of(), List.of(failing, other));
 
         assertEquals(List.of(), other.objects);
         assertEquals(List.of(false), other.ends);
@@ -95,7 +116,7 @@ class ObjectScanTest {
         FakeHarvest harvest = new FakeHarvest(Instant.EPOCH);
         Instant since = Instant.parse("2026-01-01T00:00:00Z");
 
-        ObjectScan.run(store, 1, false, since, List.of("00/"), List.of(harvest));
+        ObjectScan.run(store, new ScanThreads(1, 1), false, since, List.of("00/"), List.of(harvest));
 
         assertEquals(since, harvest.modifiedSince);
         assertFalse(harvest.wholeStore);
@@ -104,7 +125,7 @@ class ObjectScanTest {
     @Test
     void rejectsPathsThatMatchNothing() {
         assertThrows(IllegalArgumentException.class,
-                () -> ObjectScan.run(store, 1, false, null, List.of("ff"), List.of(new FakeHarvest(Instant.EPOCH))));
+                () -> ObjectScan.run(store, new ScanThreads(1, 1), false, null, List.of("ff"), List.of(new FakeHarvest(Instant.EPOCH))));
     }
 
     @Test

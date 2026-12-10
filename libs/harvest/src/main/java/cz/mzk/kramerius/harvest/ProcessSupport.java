@@ -42,6 +42,13 @@ public final class ProcessSupport {
         return threads != null ? Integer.parseInt(threads.trim()) : Math.max(1, Runtime.getRuntime().availableProcessors() - 2);
     }
 
+    /**
+     * One walker by default, so the store is walked as before unless asked otherwise.
+     */
+    public static ScanThreads parseScanThreads(String threads, String walkThreads) {
+        return new ScanThreads(walkThreads != null ? Integer.parseInt(walkThreads.trim()) : 1, parseThreads(threads));
+    }
+
     public static String requiredProperty(String key) {
         String value = KConfiguration.getInstance().getProperty(key);
         if (value == null || value.isBlank()) {

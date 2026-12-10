@@ -61,6 +61,7 @@ All parameters are optional, and with none of them the run reads what changed si
 | Parameter | Default | Meaning |
 |---|---|---|
 | `threads` | CPU count minus 2, at least 1 | Number of FOXML reader threads, as a string |
+| `walkThreads` | `1` | Number of threads walking the top-level directories of the store in parallel, as a string. When the readers fall behind, the walkers read too, so a `full` run can read with up to `threads` + `walkThreads` threads |
 | `ignoreDs` | `POLICY` | Comma-separated datastream IDs to skip |
 | `full` | `false` | Ignore the last successful run and read everything. Cannot be combined with `since` |
 | `paths` | whole store | Comma-separated path prefixes relative to the store root, see [Splitting a run](#splitting-a-run) |
@@ -162,7 +163,7 @@ spec:
 
 - **Start after the first full build:** until a whole store run has saved the last successful run, a run without parameters reads everything.
 - **Overlapping runs:** `concurrencyPolicy` only covers the job that submits the process, not the process itself, so the script asks the API whether a harvest is active.
-- **Frequency:** every run walks the whole store to compare modification times, even when little changed. Check how long a run takes before choosing a schedule.
+- **Frequency:** every run walks the whole store to compare modification times, even when little changed. Check how long a run takes before choosing a schedule. On NFS the walk mostly waits for file attributes: on the MZK store, one walker read about 1,100 files/s and eight about 9,800 files/s, so with `walkThreads` at 8, walking about 78 million objects takes about 2.2 hours.
 - **Failures:** a failed run does not save the last successful run, so the next run picks up its changes.
 - **Removed refs:** these runs do not flag anything, so refs of deleted objects and removed datastreams stay as they are. To flag them, schedule an occasional `full` run without `paths`, which reads the whole store on one worker.
 
@@ -230,7 +231,7 @@ Users without `a_process_edit` can only start the process if `plugins/alto/lp.xm
 {"defid": "alto", "params": {"threads": "6", "skipOlderThan": "2026-11-01T00:00:00Z"}}
 ```
 
-`threads`, `full`, `paths` and `since` work as in [external-refs](#external-refs), including [splitting a run](#splitting-a-run), [periodic refresh](#periodic-refresh) with `"defid": "alto"`, and the `__harvest_state__` document.
+`threads`, `walkThreads`, `full`, `paths` and `since` work as in [external-refs](#external-refs), including [splitting a run](#splitting-a-run), [periodic refresh](#periodic-refresh) with `"defid": "alto"`, and the `__harvest_state__` document.
 
 | Parameter | Default | Meaning |
 |---|---|---|
@@ -253,7 +254,7 @@ The datastream store can hold ALTO blobs that no FOXML lists, such as purged ver
 {"defid": "alto", "params": {"scan": "datastreams", "threads": "6"}}
 ```
 
-Only blobs named `info:fedora/<pid>/ALTO/<version>` are considered. Whether a FOXML lists a blob comes from this collection, not from the FOXML: for every 500 blobs the run asks Solr for their documents, and leaves alone a blob whose document has `referenced=true` and is not orphaned, because a scan of the object store has read it. Every other blob is read and indexed as unreferenced. Its id is the same `<pid>!akubra!<version>` a FOXML reference to it would get, so a later object scan that finds it listed turns it back into `referenced=true`.
+It walks the store with one thread, so `walkThreads` is rejected. Only blobs named `info:fedora/<pid>/ALTO/<version>` are considered. Whether a FOXML lists a blob comes from this collection, not from the FOXML: for every 500 blobs the run asks Solr for their documents, and leaves alone a blob whose document has `referenced=true` and is not orphaned, because a scan of the object store has read it. Every other blob is read and indexed as unreferenced. Its id is the same `<pid>!akubra!<version>` a FOXML reference to it would get, so a later object scan that finds it listed turns it back into `referenced=true`.
 
 So run it after a full object scan: that scan flags versions the FOXML no longer lists as orphaned, and this one then indexes their blobs as unreferenced. Find them with `referenced:false -orphaned:true`.
 
@@ -281,7 +282,7 @@ The worker needs the setup of both: `externalRefs.solrHost`, `alto.solrHost`, bo
 
 | Parameter | Applies to | Meaning |
 |---|---|---|
-| `threads`, `full`, `paths`, `since` | both | As in [external-refs](#external-refs), including [splitting a run](#splitting-a-run) and [periodic refresh](#periodic-refresh) with `"defid": "object-scan"` |
+| `threads`, `walkThreads`, `full`, `paths`, `since` | both | As in [external-refs](#external-refs), including [splitting a run](#splitting-a-run) and [periodic refresh](#periodic-refresh) with `"defid": "object-scan"` |
 | `ignoreDs` | external-refs | As in external-refs |
 | `skipOlderThan` | alto | As in alto |
 

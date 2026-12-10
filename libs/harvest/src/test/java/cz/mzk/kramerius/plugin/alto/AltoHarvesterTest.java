@@ -1,5 +1,6 @@
 package cz.mzk.kramerius.plugin.alto;
 
+import cz.mzk.kramerius.harvest.ScanThreads;
 import org.apache.solr.client.solrj.SolrClient;
 import org.apache.solr.client.solrj.SolrRequest;
 import org.apache.solr.client.solrj.SolrServerException;
@@ -66,7 +67,7 @@ class AltoHarvesterTest {
                 "periodical/periodicalvolume/periodicalitem/page"));
         searchIndex.put("uuid:p1", new AltoHarvester.ObjectPath("uuid:root/uuid:p1", "monograph/page"));
 
-        harvester().harvest(objectStore, 2, false, null, List.of(), null);
+        harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), null);
 
         assertEquals(1, pathLookups.get());
         SolrInputDocument page = byId("uuid:p0!url!ALTO.0");
@@ -88,7 +89,7 @@ class AltoHarvesterTest {
         object("b", foxml("b", location("ALTO.0", "URL", "file:" + old)));
         searchIndex.put("uuid:a", new AltoHarvester.ObjectPath("uuid:root/uuid:a", "monograph/page"));
 
-        harvester().harvest(objectStore, 2, false, null, List.of(), Instant.now().minus(Duration.ofDays(1)));
+        harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), Instant.now().minus(Duration.ofDays(1)));
 
         SolrInputDocument a = byId("uuid:a!file!ALTO.0");
         assertEquals(Map.of("set", "uuid:root"), a.getFieldValue("rootPid"));
@@ -161,7 +162,7 @@ class AltoHarvesterTest {
         Path blob = akubraBlob("a", "ALTO.1", AltoHeaderTest.ALTO_V2);
         object("a", foxml("a", location("ALTO.0", "INTERNAL_ID", "uuid:a+ALTO+ALTO.0"), location("ALTO.1", "INTERNAL_ID", "uuid:a+ALTO+ALTO.1")));
 
-        harvester().harvest(objectStore, 2, false, null, List.of(), null);
+        harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), null);
 
         assertEquals(2, solr.altos().size());
         SolrInputDocument old = byId("uuid:a!akubra!ALTO.0");
@@ -192,7 +193,7 @@ class AltoHarvesterTest {
         String ref = "file:" + alto;
         object("a", foxml("a", location("ALTO.0", "URL", ref)));
 
-        harvester().harvest(objectStore, 2, false, null, List.of(), null);
+        harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), null);
 
         SolrInputDocument doc = only();
         assertEquals("file", doc.getFieldValue("storage"));
@@ -210,7 +211,7 @@ class AltoHarvesterTest {
         object("x", foxml("x", xmlContent));
         object("b", foxml("b", binaryContent));
 
-        harvester().harvest(objectStore, 2, false, null, List.of(), null);
+        harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), null);
 
         for (SolrInputDocument doc : solr.altos()) {
             assertEquals("inline", doc.getFieldValue("storage"));
@@ -226,7 +227,7 @@ class AltoHarvesterTest {
     void doesNotDownloadOtherUrls() throws Exception {
         object("a", foxml("a", location("ALTO.0", "URL", "http://example.org/alto.xml")));
 
-        harvester().harvest(objectStore, 2, false, null, List.of(), null);
+        harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), null);
 
         assertEquals("url", only().getFieldValue("storage"));
         assertEquals("unchecked", only().getFieldValue("status"));
@@ -241,7 +242,7 @@ class AltoHarvesterTest {
         Files.write(files.resolve("binary.xml"), new byte[]{'<', 'a', 'l', 't', 'o', '>', (byte) 0xC3, (byte) 0x28, '<', '/', 'a', 'l', 't', 'o', '>'});
         object("binary", foxml("binary", location("ALTO.0", "URL", "file:" + files.resolve("binary.xml"))));
 
-        long problems = harvester().harvest(objectStore, 2, false, null, List.of(), null);
+        long problems = harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), null);
 
         assertEquals(3, problems);
         Map<Object, Object> status = new java.util.HashMap<>();
@@ -260,7 +261,7 @@ class AltoHarvesterTest {
                 + "<datastream ID=\"ALTO\"><datastreamVersion ID=\"ALTO.0\"><contentLocation TYPE=\"URL\" REF=\"http://b\"/></datastreamVersion></datastream>"
                 + "</digitalObject>");
 
-        long problems = harvester().harvest(objectStore, 2, false, null, List.of(), null);
+        long problems = harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), null);
 
         assertEquals(3, problems);
         assertEquals(List.of(), solr.altos());
@@ -274,7 +275,7 @@ class AltoHarvesterTest {
         Files.writeString(files.resolve("new.xml"), AltoHeaderTest.ALTO_V2);
         object("new", foxml("new", location("ALTO.0", "URL", "file:" + files.resolve("new.xml"))));
 
-        long problems = harvester().harvest(objectStore, 2, false, null, List.of(), Instant.now().minus(Duration.ofDays(1)));
+        long problems = harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), Instant.now().minus(Duration.ofDays(1)));
 
         assertEquals(0, problems);
         SolrInputDocument skipped = solr.altos().stream().filter(d -> d.getFieldValue("id").equals("uuid:old!file!ALTO.0")).findFirst().orElseThrow();
@@ -295,7 +296,7 @@ class AltoHarvesterTest {
         solr.staleAltos.add(stale("uuid:gone"));
         solr.staleAltos.add(stale("uuid:broken"));
 
-        harvester().harvest(objectStore, 2, false, null, List.of(), null);
+        harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), null);
 
         assertEquals(List.of("uuid:gone!akubra!ALTO.0"), solr.orphaned());
     }
@@ -305,7 +306,7 @@ class AltoHarvesterTest {
         solr.existingState = Date.from(Instant.now().minus(Duration.ofDays(1)));
         solr.staleAltos.add(stale("uuid:gone"));
 
-        harvester().harvest(objectStore, 2, false, null, List.of(), null);
+        harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), null);
 
         assertEquals(List.of(), solr.orphaned());
     }
@@ -317,7 +318,7 @@ class AltoHarvesterTest {
         Files.createDirectory(blob);
         object("a", foxml("a", location("ALTO.0", "INTERNAL_ID", "uuid:a+ALTO+ALTO.0")));
 
-        assertThrows(IOException.class, () -> harvester().harvest(objectStore, 2, false, null, List.of(), null));
+        assertThrows(IOException.class, () -> harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), null));
 
         assertNull(solr.state());
     }
@@ -422,7 +423,7 @@ class AltoHarvesterTest {
     void objectScanFlagsOnlyReferencedVersions() throws Exception {
         solr.staleAltos.add(stale("uuid:gone"));
 
-        harvester().harvest(objectStore, 2, false, null, List.of(), null);
+        harvester().harvest(objectStore, new ScanThreads(2, 2), false, null, List.of(), null);
 
         assertTrue(solr.orphanFilters.contains("referenced:true"));
     }

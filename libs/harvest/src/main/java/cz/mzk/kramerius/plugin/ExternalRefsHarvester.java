@@ -2,6 +2,7 @@ package cz.mzk.kramerius.plugin;
 
 import cz.mzk.kramerius.harvest.ObjectHarvest;
 import cz.mzk.kramerius.harvest.ObjectScan;
+import cz.mzk.kramerius.harvest.ScanThreads;
 import org.apache.solr.client.solrj.SolrClient;
 import org.apache.solr.client.solrj.SolrQuery;
 import org.apache.solr.client.solrj.SolrServerException;
@@ -110,7 +111,7 @@ public class ExternalRefsHarvester {
     /**
      * @return the number of skipped corrupted objects
      */
-    public long harvest(Path storeRoot, int threads, boolean full) throws IOException, SolrServerException, InterruptedException {
+    public long harvest(Path storeRoot, ScanThreads threads, boolean full) throws IOException, SolrServerException, InterruptedException {
         return harvest(storeRoot, threads, full, null, List.of());
     }
 
@@ -119,7 +120,7 @@ public class ExternalRefsHarvester {
      * @param paths path prefixes relative to the store root to limit the run to, empty for the whole store
      * @return the number of skipped corrupted objects
      */
-    public long harvest(Path storeRoot, int threads, boolean full, Instant modifiedSince, List<String> paths)
+    public long harvest(Path storeRoot, ScanThreads threads, boolean full, Instant modifiedSince, List<String> paths)
             throws IOException, SolrServerException, InterruptedException {
         return ObjectScan.run(storeRoot, threads, full, modifiedSince, paths, List.of(objectHarvest()));
     }

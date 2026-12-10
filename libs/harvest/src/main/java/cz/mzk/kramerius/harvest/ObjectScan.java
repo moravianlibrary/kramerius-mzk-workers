@@ -17,6 +17,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -53,12 +58,12 @@ public final class ObjectScan {
      * @param paths path prefixes relative to the store root to limit the run to, empty for the whole store
      * @return the sum of the problems the harvests report
      */
-    public static long run(Path storeRoot, int threads, boolean full, Instant modifiedSince, List<String> paths,
+    public static long run(Path storeRoot, ScanThreads threads, boolean full, Instant modifiedSince, List<String> paths,
                            List<? extends ObjectHarvest> harvests) throws IOException, SolrServerException, InterruptedException {
         return new ObjectScan(harvests).run(storeRoot, threads, full, modifiedSince, paths);
     }
 
-    private long run(Path storeRoot, int threads, boolean full, Instant modifiedSince, List<String> paths)
+    private long run(Path storeRoot, ScanThreads threads, boolean full, Instant modifiedSince, List<String> paths)
             throws IOException, SolrServerException, InterruptedException {
         requireExistingPaths(storeRoot, paths);
 
@@ -68,13 +73,13 @@ public final class ObjectScan {
         }
         Instant walkSince = since.stream().min(Instant::compareTo).orElseThrow();
         LOGGER.info("Scanning " + (wholeStore ? storeRoot : storeRoot + " " + paths) + " modified since " + walkSince
-                + " with " + threads + " threads");
+                + " with " + threads.walkers() + " walker and " + threads.readers() + " reader threads");
 
         // When the queue is full, the walking thread reads the file itself, which keeps memory usage bounded
-        ThreadPoolExecutor readers = new ThreadPoolExecutor(threads, threads, 0, TimeUnit.MILLISECONDS,
+        ThreadPoolExecutor readers = new ThreadPoolExecutor(threads.readers(), threads.readers(), 0, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(MAX_QUEUED_TASKS), new ThreadPoolExecutor.CallerRunsPolicy());
         try {
-            walk(storeRoot, walkSince, paths, readers);
+            walk(storeRoot, walkSince, paths, threads.walkers(), readers);
         } finally {
             readers.shutdown();
             readers.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
@@ -153,22 +158,72 @@ public final class ObjectScan {
         return parts[1];
     }
 
-    private void walk(Path storeRoot, Instant walkSince, List<String> paths, ThreadPoolExecutor readers) throws IOException {
-        Files.walkFileTree(storeRoot, new SimpleFileVisitor<>() {
+    /**
+     * Walks the top-level directories in parallel. On NFS a walk mostly waits for file attributes, so walkers in
+     * parallel scale almost linearly: one walked about 1,100 files/s on the MZK store, eight about 9,800 files/s.
+     */
+    private void walk(Path storeRoot, Instant walkSince, List<String> paths, int walkers, ThreadPoolExecutor readers)
+            throws IOException, InterruptedException {
+        List<Callable<Void>> walks;
+        try (Stream<Path> children = Files.list(storeRoot)) {
+            walks = children.map(start -> (Callable<Void>) () -> {
+                walkTree(storeRoot, start, walkSince, paths, readers);
+                return null;
+            }).toList();
+        }
+
+        ExecutorService walking = Executors.newFixedThreadPool(walkers);
+        try {
+            for (Future<Void> walk : walking.invokeAll(walks)) {
+                rethrow(walk);
+            }
+        } finally {
+            walking.shutdownNow();
+        }
+    }
+
+    private static void rethrow(Future<Void> walk) throws IOException, InterruptedException {
+        try {
+            walk.get();
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException cause) {
+                throw cause;
+            }
+            if (e.getCause() instanceof RuntimeException cause) {
+                throw cause;
+            }
+            if (e.getCause() instanceof Error cause) {
+                throw cause;
+            }
+            throw new IOException("Walk failed", e.getCause());
+        }
+    }
+
+    /**
+     * @param start a top-level directory or file of the store
+     */
+    private void walkTree(Path storeRoot, Path start, Instant walkSince, List<String> paths, ThreadPoolExecutor readers)
+            throws IOException {
+        Files.walkFileTree(start, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
                 if (Files.isHidden(dir)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
-                return dir.equals(storeRoot) || dirMayContainPaths(storeRoot.relativize(dir).toString(), paths)
+                return dirMayContainPaths(storeRoot.relativize(dir).toString(), paths)
                         ? FileVisitResult.CONTINUE : FileVisitResult.SKIP_SUBTREE;
             }
 
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                if (stopped.get()) {
+                    return FileVisitResult.TERMINATE;
+                }
                 if (harvests.stream().anyMatch(ObjectHarvest::solrFailed)) {
-                    LOGGER.severe("Stopping the walk after a Solr failure");
-                    stopped.set(true);
+                    // Every walker sees the failure, only the first one logs it
+                    if (stopped.compareAndSet(false, true)) {
+                        LOGGER.severe("Stopping the walk after a Solr failure");
+                    }
                     return FileVisitResult.TERMINATE;
                 }
                 String pid = pidFromFileName(file.getFileName().toString());

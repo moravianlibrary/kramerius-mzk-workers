@@ -2,6 +2,7 @@ package cz.mzk.kramerius.plugin.alto;
 
 import cz.mzk.kramerius.harvest.ObjectHarvest;
 import cz.mzk.kramerius.harvest.ObjectScan;
+import cz.mzk.kramerius.harvest.ScanThreads;
 import org.apache.solr.client.solrj.SolrClient;
 import org.apache.solr.client.solrj.SolrQuery;
 import org.apache.solr.client.solrj.SolrRequest;
@@ -159,7 +160,7 @@ public class AltoHarvester {
      * @param skipOlderThan ALTO files modified before this are not read again, null to read all of them
      * @return the number of skipped corrupted objects, missing ALTOs and invalid ALTOs
      */
-    public long harvest(Path objectStoreRoot, int threads, boolean full, Instant modifiedSince, List<String> paths,
+    public long harvest(Path objectStoreRoot, ScanThreads threads, boolean full, Instant modifiedSince, List<String> paths,
                         Instant skipOlderThan) throws IOException, SolrServerException, InterruptedException {
         return ObjectScan.run(objectStoreRoot, threads, full, modifiedSince, paths, List.of(objectHarvest(skipOlderThan)));
     }

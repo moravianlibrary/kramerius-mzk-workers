@@ -2,6 +2,7 @@ package cz.mzk.kramerius.plugin;
 
 import cz.incad.kramerius.utils.conf.KConfiguration;
 import cz.mzk.kramerius.harvest.ProcessSupport;
+import cz.mzk.kramerius.harvest.ScanThreads;
 import org.apache.solr.client.solrj.SolrServerException;
 import org.apache.solr.client.solrj.impl.HttpSolrClient;
 import org.ceskaexpedice.processplatform.api.annotations.ParameterName;
@@ -20,6 +21,7 @@ public class ExternalRefsStarter {
     public static void externalRefsMain(
             // String, because the worker cannot instantiate an omitted Integer parameter
             @ParameterName("threads") String threads,
+            @ParameterName("walkThreads") String walkThreads,
             @ParameterName("ignoreDs") String ignoreDs,
             @ParameterName("full") Boolean full,
             @ParameterName("paths") String paths,
@@ -40,13 +42,13 @@ public class ExternalRefsStarter {
             objectStoreRoot = Paths.get(KConfiguration.getInstance().getProperty("objectStore.path"));
         }
 
-        int readers = ProcessSupport.parseThreads(threads);
+        ScanThreads scanThreads = ProcessSupport.parseScanThreads(threads, walkThreads);
         Set<String> ignored = ExternalRefsHarvester.parseIgnoredDatastreams(ignoreDs);
 
         long corrupted;
         try (HttpSolrClient solrClient = new HttpSolrClient.Builder(solr[0]).build()) {
             corrupted = new ExternalRefsHarvester(solrClient, solr[1], ignored)
-                    .harvest(objectStoreRoot, readers, Boolean.TRUE.equals(full), modifiedSince, pathPrefixes);
+                    .harvest(objectStoreRoot, scanThreads, Boolean.TRUE.equals(full), modifiedSince, pathPrefixes);
         }
         if (corrupted > 0) {
             ProcessSupport.finishWithWarning();

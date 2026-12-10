@@ -1,5 +1,6 @@
 package cz.mzk.kramerius.plugin;
 
+import cz.mzk.kramerius.harvest.ScanThreads;
 import org.apache.solr.client.solrj.SolrClient;
 import org.apache.solr.client.solrj.SolrRequest;
 import org.apache.solr.client.solrj.SolrServerException;
@@ -103,7 +104,7 @@ class ExternalRefsHarvesterTest {
             object("a" + i, FOXML);
         }
 
-        harvester().harvest(store, 4, false);
+        harvester().harvest(store, new ScanThreads(4, 4), false);
 
         assertEquals(1202, solr.documents.size());
         assertEquals(1201, solr.documents.stream().filter(d -> d.getFieldValue("pid") != null).count());
@@ -118,7 +119,7 @@ class ExternalRefsHarvesterTest {
         object("recent", FOXML);
         solr.existingState = Date.from(Instant.now().minus(Duration.ofDays(1)));
 
-        harvester().harvest(store, 2, false);
+        harvester().harvest(store, new ScanThreads(2, 2), false);
 
         assertEquals(List.of("uuid:recent"), solr.pids());
     }
@@ -129,7 +130,7 @@ class ExternalRefsHarvesterTest {
         Files.setLastModifiedTime(old, FileTime.from(Instant.now().minus(Duration.ofDays(2))));
         solr.existingState = Date.from(Instant.now());
 
-        harvester().harvest(store, 2, true);
+        harvester().harvest(store, new ScanThreads(2, 2), true);
 
         assertEquals(List.of("uuid:old"), solr.pids());
     }
@@ -144,7 +145,7 @@ class ExternalRefsHarvesterTest {
         // Well-formed, but a datastream without an ID
         object("noid", "<digitalObject><datastream CONTROL_GROUP=\"E\"/></digitalObject>");
 
-        long corrupted = harvester().harvest(store, 2, false);
+        long corrupted = harvester().harvest(store, new ScanThreads(2, 2), false);
 
         assertEquals(4, corrupted);
         assertEquals(List.of("uuid:good"), solr.pids());
@@ -157,7 +158,7 @@ class ExternalRefsHarvesterTest {
         object("good", FOXML);
         Files.createSymbolicLink(store.resolve("00/11/info%3Afedora%2Fuuid%3Agone"), store.resolve("missing"));
 
-        assertThrows(IOException.class, () -> harvester().harvest(store, 2, false));
+        assertThrows(IOException.class, () -> harvester().harvest(store, new ScanThreads(2, 2), false));
 
         assertNull(solr.state());
     }
@@ -167,7 +168,7 @@ class ExternalRefsHarvesterTest {
         object("live", FOXML);
         solr.staleRefs.add(staleRef("uuid:gone", "IMG_FULL"));
 
-        harvester().harvest(store, 2, false);
+        harvester().harvest(store, new ScanThreads(2, 2), false);
 
         assertEquals(List.of("uuid:gone!IMG_FULL"), solr.orphaned());
     }
@@ -177,7 +178,7 @@ class ExternalRefsHarvesterTest {
         solr.existingState = Date.from(Instant.now());
         solr.staleRefs.add(staleRef("uuid:gone", "IMG_FULL"));
 
-        harvester().harvest(store, 2, true);
+        harvester().harvest(store, new ScanThreads(2, 2), true);
 
         assertEquals(List.of("uuid:gone!IMG_FULL"), solr.orphaned());
     }
@@ -187,7 +188,7 @@ class ExternalRefsHarvesterTest {
         solr.existingState = Date.from(Instant.now().minus(Duration.ofDays(1)));
         solr.staleRefs.add(staleRef("uuid:gone", "IMG_FULL"));
 
-        harvester().harvest(store, 2, false);
+        harvester().harvest(store, new ScanThreads(2, 2), false);
 
         assertEquals(List.of(), solr.orphaned());
     }
@@ -198,7 +199,7 @@ class ExternalRefsHarvesterTest {
         solr.staleRefs.add(staleRef("uuid:broken", "IMG_FULL"));
         solr.staleRefs.add(staleRef("uuid:live", "POLICY"));
 
-        harvester().harvest(store, 2, false);
+        harvester().harvest(store, new ScanThreads(2, 2), false);
 
         assertEquals(List.of(), solr.orphaned());
     }
@@ -209,7 +210,7 @@ class ExternalRefsHarvesterTest {
         Files.createSymbolicLink(store.resolve("00/11/info%3Afedora%2Fuuid%3Agone"), store.resolve("missing"));
         solr.staleRefs.add(staleRef("uuid:gone", "IMG_FULL"));
 
-        assertThrows(IOException.class, () -> harvester().harvest(store, 2, false));
+        assertThrows(IOException.class, () -> harvester().harvest(store, new ScanThreads(2, 2), false));
 
         assertEquals(List.of(), solr.orphaned());
     }
@@ -227,7 +228,7 @@ class ExternalRefsHarvesterTest {
         object("a", FOXML);
         solr.failUpdates = true;
 
-        assertThrows(IOException.class, () -> harvester().harvest(store, 2, false));
+        assertThrows(IOException.class, () -> harvester().harvest(store, new ScanThreads(2, 2), false));
 
         assertNull(solr.state());
     }
@@ -243,7 +244,7 @@ class ExternalRefsHarvesterTest {
         objectIn("00/21/22", "c");
         objectIn("10/11/22", "d");
 
-        harvester().harvest(store, 2, false, null, List.of("00/1", "01/"));
+        harvester().harvest(store, new ScanThreads(2, 2), false, null, List.of("00/1", "01/"));
 
         assertEquals(Set.of("uuid:a", "uuid:b"), Set.copyOf(solr.pids()));
     }
@@ -254,7 +255,7 @@ class ExternalRefsHarvesterTest {
         objectIn("0f/11/22", "b");
         objectIn("10/11/22", "c");
 
-        harvester().harvest(store, 2, false, null, List.of("0"));
+        harvester().harvest(store, new ScanThreads(2, 2), false, null, List.of("0"));
 
         assertEquals(Set.of("uuid:a", "uuid:b"), Set.copyOf(solr.pids()));
     }
@@ -264,7 +265,7 @@ class ExternalRefsHarvesterTest {
         objectIn("00/11/22", "a");
         solr.staleRefs.add(staleRef("uuid:gone", "IMG_FULL"));
 
-        harvester().harvest(store, 2, true, null, List.of("00"));
+        harvester().harvest(store, new ScanThreads(2, 2), true, null, List.of("00"));
 
         assertNull(solr.state());
         assertEquals(List.of(), solr.orphaned());
@@ -278,7 +279,7 @@ class ExternalRefsHarvesterTest {
         object("new", FOXML);
         solr.existingState = Date.from(Instant.now().minus(Duration.ofDays(1)));
 
-        harvester().harvest(store, 2, false, null, List.of("00"));
+        harvester().harvest(store, new ScanThreads(2, 2), false, null, List.of("00"));
 
         assertEquals(List.of("uuid:new"), solr.pids());
     }
@@ -287,7 +288,7 @@ class ExternalRefsHarvesterTest {
     void unknownPathFailsBeforeTheWalk() throws Exception {
         object("a", FOXML);
 
-        assertThrows(IllegalArgumentException.class, () -> harvester().harvest(store, 2, false, null, List.of("00", "zz")));
+        assertThrows(IllegalArgumentException.class, () -> harvester().harvest(store, new ScanThreads(2, 2), false, null, List.of("00", "zz")));
 
         assertTrue(solr.documents.isEmpty());
     }
@@ -299,7 +300,7 @@ class ExternalRefsHarvesterTest {
         object("new", FOXML);
         solr.staleRefs.add(staleRef("uuid:gone", "IMG_FULL"));
 
-        harvester().harvest(store, 2, false, Instant.now().minus(Duration.ofDays(1)), List.of());
+        harvester().harvest(store, new ScanThreads(2, 2), false, Instant.now().minus(Duration.ofDays(1)), List.of());
 
         assertEquals(List.of("uuid:new"), solr.pids());
         assertNotNull(solr.state());
@@ -311,7 +312,7 @@ class ExternalRefsHarvesterTest {
         object("a", FOXML);
         solr.updateFailuresLeft.set(2);
 
-        harvester().harvest(store, 2, false);
+        harvester().harvest(store, new ScanThreads(2, 2), false);
 
         assertEquals(List.of("uuid:a"), solr.pids());
         assertNotNull(solr.state());
@@ -323,7 +324,7 @@ class ExternalRefsHarvesterTest {
         solr.updateFailuresLeft.set(1);
         solr.updateFailure = new SolrException(SolrException.ErrorCode.SERVICE_UNAVAILABLE, "no leader");
 
-        harvester().harvest(store, 2, false);
+        harvester().harvest(store, new ScanThreads(2, 2), false);
 
         assertNotNull(solr.state());
     }
@@ -334,7 +335,7 @@ class ExternalRefsHarvesterTest {
         solr.updateFailuresLeft.set(1);
         solr.updateFailure = new SolrException(SolrException.ErrorCode.BAD_REQUEST, "invalid document");
 
-        assertThrows(IOException.class, () -> harvester().harvest(store, 2, false));
+        assertThrows(IOException.class, () -> harvester().harvest(store, new ScanThreads(2, 2), false));
 
         assertEquals(1, solr.updateAttempts.get());
         assertNull(solr.state());
@@ -346,7 +347,7 @@ class ExternalRefsHarvesterTest {
         solr.staleRefs.add(staleRef("uuid:gone", "IMG_FULL"));
         solr.queryFailuresAfterFirst.set(1);
 
-        harvester().harvest(store, 2, false);
+        harvester().harvest(store, new ScanThreads(2, 2), false);
 
         assertEquals(List.of("uuid:gone!IMG_FULL"), solr.orphaned());
     }
@@ -356,7 +357,7 @@ class ExternalRefsHarvesterTest {
         object("a", FOXML);
         solr.failQueries = true;
 
-        assertThrows(SolrServerException.class, () -> harvester().harvest(store, 2, false));
+        assertThrows(SolrServerException.class, () -> harvester().harvest(store, new ScanThreads(2, 2), false));
 
         assertTrue(solr.documents.isEmpty());
     }

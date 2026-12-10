@@ -2,6 +2,7 @@ package cz.mzk.kramerius.plugin.scan;
 
 import cz.mzk.kramerius.harvest.ObjectScan;
 import cz.mzk.kramerius.harvest.ProcessSupport;
+import cz.mzk.kramerius.harvest.ScanThreads;
 import cz.mzk.kramerius.plugin.ExternalRefsHarvester;
 import cz.mzk.kramerius.plugin.alto.AltoSetup;
 import org.apache.solr.client.solrj.SolrServerException;
@@ -23,6 +24,7 @@ public class ObjectScanStarter {
     public static void objectScanMain(
             // String, because the worker cannot instantiate an omitted Integer parameter
             @ParameterName("threads") String threads,
+            @ParameterName("walkThreads") String walkThreads,
             @ParameterName("full") Boolean full,
             @ParameterName("paths") String paths,
             @ParameterName("since") String since,
@@ -37,14 +39,14 @@ public class ObjectScanStarter {
         List<String> pathPrefixes = ProcessSupport.parsePaths(paths);
         String[] refsSolr = ProcessSupport.splitSolrUrl(ProcessSupport.requiredProperty(ExternalRefsHarvester.CONFIG_SOLR_HOST));
         String[] altoSolr = ProcessSupport.splitSolrUrl(ProcessSupport.requiredProperty(AltoSetup.CONFIG_SOLR_HOST));
-        int readers = ProcessSupport.parseThreads(threads);
+        ScanThreads scanThreads = ProcessSupport.parseScanThreads(threads, walkThreads);
 
         long problems;
         try (AltoSetup alto = AltoSetup.fromConfiguration();
              HttpSolrClient refsClient = new HttpSolrClient.Builder(refsSolr[0]).build();
              HttpSolrClient altoClient = new HttpSolrClient.Builder(altoSolr[0]).build()) {
             ExternalRefsHarvester refs = new ExternalRefsHarvester(refsClient, refsSolr[1], ExternalRefsHarvester.parseIgnoredDatastreams(ignoreDs));
-            problems = ObjectScan.run(alto.objectStoreRoot(), readers, Boolean.TRUE.equals(full), modifiedSince, pathPrefixes,
+            problems = ObjectScan.run(alto.objectStoreRoot(), scanThreads, Boolean.TRUE.equals(full), modifiedSince, pathPrefixes,
                     List.of(refs.objectHarvest(), alto.harvester(altoClient, altoSolr[1]).objectHarvest(skipBefore)));
         }
         if (problems > 0) {
