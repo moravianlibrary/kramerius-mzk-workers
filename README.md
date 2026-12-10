@@ -264,6 +264,22 @@ So run it after a full object scan: that scan flags versions the FOXML no longer
 - It does not save `__harvest_state__`, which belongs to the object scan.
 - Invalid ALTOs end the process as `WARNING`, as in the object scan.
 
+#### Combining with the search index
+
+`tools/alto-ratio/alto_ratio.py` (Python, no dependencies) gives, for each document a search index query matches, the share of its pages whose current ALTO an exclusion query on this collection does not leave out. With old ALTOs excluded, a low ratio marks a document with mostly old or missing OCR, a candidate for [taas-ocr](#taas-ocr):
+
+```bash
+tools/alto-ratio/alto_ratio.py 'model:monograph' --exclude 'altoVersion:[* TO 3.0}' > ratios.csv
+```
+
+Without `--exclude`, the ratio is the share of the document's pages that have an ALTO at all, which shows how complete its OCR is:
+
+```bash
+tools/alto-ratio/alto_ratio.py 'model:monograph' > coverage.csv
+```
+
+It prints `pid,ratio` lines and reads both indexes over HTTP, by default at `localhost:8983` as with a `kubectl port-forward`. See `--help` for the options.
+
 ### object-scan
 
 Runs [external-refs](#external-refs) and the object scan of [alto](#alto) over one walk of the object store, so each FOXML is read and parsed once instead of twice. Use it instead of starting both.
