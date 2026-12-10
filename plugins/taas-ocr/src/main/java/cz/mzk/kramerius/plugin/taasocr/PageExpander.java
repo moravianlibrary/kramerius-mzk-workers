@@ -31,13 +31,17 @@ class PageExpander {
     private final String collection;
     private final String login;
     private final String password;
+    private final String uniqueKey;
 
     /**
+     * @param uniqueKey the unique key of the search index, which a cursor sorts by: {@code compositeId} on SolrCloud
+     *                  ({@code solrSearch.useCompositeId}), {@code pid} otherwise
      * @param login null when the search index needs no authentication
      */
-    PageExpander(SolrClient solrClient, String collection, String login, String password) {
+    PageExpander(SolrClient solrClient, String collection, String uniqueKey, String login, String password) {
         this.solrClient = solrClient;
         this.collection = collection;
+        this.uniqueKey = uniqueKey;
         this.login = login;
         this.password = password;
     }
@@ -82,7 +86,7 @@ class PageExpander {
         query.set("path", pidPath + "/");
         query.setFields("pid");
         query.setRows(ROWS);
-        query.setSort("pid", SolrQuery.ORDER.asc);
+        query.setSort(uniqueKey, SolrQuery.ORDER.asc);
 
         String cursor = CursorMarkParams.CURSOR_MARK_START;
         while (true) {

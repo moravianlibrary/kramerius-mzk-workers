@@ -60,7 +60,10 @@ public class TaasOcrStarter {
         String[] search = ProcessSupport.splitSolrUrl(ProcessSupport.requiredProperty("solrSearchHost"));
         String searchLogin = KConfiguration.getInstance().getProperty("solrSearchLogin");
         try (HttpSolrClient searchClient = new HttpSolrClient.Builder(search[0]).build()) {
-            pages = new PageExpander(searchClient, search[1],
+            // The same setting Kramerius reads for its search index
+            String uniqueKey = KConfiguration.getInstance().getConfiguration().getBoolean("solrSearch.useCompositeId", false)
+                    ? "compositeId" : "pid";
+            pages = new PageExpander(searchClient, search[1], uniqueKey,
                     searchLogin != null && !searchLogin.isBlank() ? searchLogin : null,
                     KConfiguration.getInstance().getProperty("solrSearchPassword"))
                     .pages(inputPids, problems);

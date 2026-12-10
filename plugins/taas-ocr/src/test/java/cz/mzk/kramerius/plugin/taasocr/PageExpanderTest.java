@@ -25,21 +25,24 @@ class PageExpanderTest {
         search.object("uuid:page", "page", "uuid:mono/uuid:page");
         search.object("uuid:volume", "periodicalvolume", "uuid:per/uuid:volume");
         search.object("uuid:article", "article", "uuid:per/uuid:volume/uuid:issue/uuid:article");
+        search.object("uuid:monograph", "monograph", "uuid:monograph");
         // Two pages of the first cursor page, one of the second
         search.pagesUnder.put("uuid:per/uuid:volume/", List.of(List.of("uuid:p1", "uuid:page"), List.of("uuid:p2")));
         Map<String, String> problems = new LinkedHashMap<>();
 
-        List<String> pages = new PageExpander(search, "search", "user", "secret")
-                .pages(List.of("uuid:page", "uuid:volume", "uuid:missing", "uuid:article"), problems);
+        List<String> pages = new PageExpander(search, "search", "compositeId", "user", "secret")
+                .pages(List.of("uuid:page", "uuid:volume", "uuid:missing", "uuid:article", "uuid:monograph"), problems);
 
         assertEquals(List.of("uuid:page", "uuid:p1", "uuid:p2"), pages);
-        assertEquals(Map.of("uuid:missing", "not in the search index", "uuid:article", "no pages under article"), problems);
+        assertEquals(Map.of("uuid:missing", "not in the search index", "uuid:article", "no pages under article",
+                "uuid:monograph", "no pages under monograph"), problems);
 
         SolrParams lookup = search.requests.get(0).getParams();
-        assertEquals("{!terms f=pid}uuid:page,uuid:volume,uuid:missing,uuid:article", lookup.get("q"));
+        assertEquals("{!terms f=pid}uuid:page,uuid:volume,uuid:missing,uuid:article,uuid:monograph", lookup.get("q"));
         SolrParams expansion = search.requests.get(1).getParams();
         assertArrayEquals(new String[]{"model:page", "{!prefix f=own_pid_path v=$path}"}, expansion.getParams("fq"));
         assertEquals("uuid:per/uuid:volume/", expansion.get("path"));
+        assertEquals("compositeId asc", expansion.get("sort"));
         assertTrue(search.requests.stream().allMatch(r -> r.getMethod() == SolrRequest.METHOD.POST && "user".equals(r.getBasicAuthUser())));
     }
 
@@ -97,9 +100,9 @@ class PageExpanderTest {
         @Override
         public NamedList<Object> request(SolrRequest request, String collection) {
             requests.add(request);
+            NamedList<Object> response = new NamedList<>();
             SolrParams params = request.getParams();
             SolrDocumentList results = new SolrDocumentList();
-            NamedList<Object> response = new NamedList<>();
             String q = params.get("q");
             if (q.startsWith("{!terms f=pid}")) {
                 for (String pid : q.substring("{!terms f=pid}".length()).split(",")) {
