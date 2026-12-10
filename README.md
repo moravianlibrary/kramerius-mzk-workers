@@ -304,7 +304,11 @@ taas.url=https://<taas host>
 taas.apiKey=<taas user API key>
 # optional: fail the waiting pages when no result arrives for this long
 taas.resultTimeoutMinutes=30
+# optional: ;-separated regex=>replacement rules for image URLs, the first matching one applies
+taas.imageUrlRewrite=https?://imageserver\.mzk\.cz/=>http://imageserver-proxy.k7-imageserver.svc.cluster.local:80/
 ```
+
+`taas.imageUrlRewrite` sends the image downloads to the image server proxy inside the cluster instead of the public host. The is-host-rewrite-agent does the same inside Kramerius, but it does not apply here: process JVMs do not get the worker's `CATALINA_OPTS`, and the process downloads images itself.
 
 The process also uses `solrSearchHost` (with `solrSearchLogin` and `solrSearchPassword` if needed) and the Akubra repository with its Hazelcast lock, as configured on every worker. The worker must reach taas and the image server that `IMG_FULL` points to. For `lp.xml`, use `plugins/taas-ocr/lp.xml`.
 

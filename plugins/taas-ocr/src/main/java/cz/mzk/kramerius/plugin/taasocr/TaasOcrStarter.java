@@ -26,6 +26,7 @@ public class TaasOcrStarter {
     static final String CONFIG_URL = "taas.url";
     static final String CONFIG_API_KEY = "taas.apiKey";
     static final String CONFIG_RESULT_TIMEOUT = "taas.resultTimeoutMinutes";
+    static final String CONFIG_IMAGE_URL_REWRITE = "taas.imageUrlRewrite";
 
     private static final int DEFAULT_IN_FLIGHT = 32;
     private static final int DEFAULT_RESULT_TIMEOUT_MINUTES = 30;
@@ -51,6 +52,8 @@ public class TaasOcrStarter {
         String apiKey = ProcessSupport.requiredProperty(CONFIG_API_KEY);
         Duration resultTimeout = Duration.ofMinutes(KConfiguration.getInstance().getConfiguration()
                 .getInt(CONFIG_RESULT_TIMEOUT, DEFAULT_RESULT_TIMEOUT_MINUTES));
+        // Before the run, so that a broken rule fails it at once
+        ImageUrlRewrite urlRewrite = ImageUrlRewrite.parse(KConfiguration.getInstance().getProperty(CONFIG_IMAGE_URL_REWRITE));
 
         Map<String, String> problems = new LinkedHashMap<>();
         List<String> pages;
@@ -69,7 +72,7 @@ public class TaasOcrStarter {
                 + (reindexPages ? "" : ", without reindexing"));
 
         OcrRun.Summary summary;
-        try (AkubraPages akubra = new AkubraPages()) {
+        try (AkubraPages akubra = new AkubraPages(urlRewrite)) {
             summary = new OcrRun(akubra, new TaasOcr(url, apiKey, domain, engineOptions), akubra,
                     reindexPages ? TaasOcrStarter::scheduleReindex : null, window, resultTimeout)
                     .run(pages);

@@ -36,10 +36,15 @@ final class AkubraPages implements OcrRun.Images, OcrRun.Store, AutoCloseable {
             "image/jpeg", ".jpg", "image/jpg", ".jpg", "image/png", ".png", "image/tiff", ".tif");
 
     private final AkubraRepository repository = Guice.createInjector(new RepoModule()).getInstance(AkubraRepository.class);
+    private final ImageUrlRewrite urlRewrite;
     private final HttpClient http = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(30))
             .build();
+
+    AkubraPages(ImageUrlRewrite urlRewrite) {
+        this.urlRewrite = urlRewrite;
+    }
 
     @Override
     public Path fetch(String pid, Path dir) throws IOException {
@@ -65,7 +70,7 @@ final class AkubraPages implements OcrRun.Images, OcrRun.Store, AutoCloseable {
             Files.copy(Path.of(URI.create(location)), file, StandardCopyOption.REPLACE_EXISTING);
             return file;
         }
-        return download(location, dir, name, metadata.getMimetype());
+        return download(urlRewrite.apply(location), dir, name, metadata.getMimetype());
     }
 
     private Path download(String url, Path dir, String name, String mimetype) throws IOException {
