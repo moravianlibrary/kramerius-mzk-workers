@@ -156,7 +156,7 @@ class ExternalRefsHarvesterTest {
     @Test
     void storageReadFailureFailsTheRunAndKeepsState() throws Exception {
         object("good", FOXML);
-        Files.createSymbolicLink(store.resolve("00/11/info%3Afedora%2Fuuid%3Agone"), store.resolve("missing"));
+        unreadable("gone");
 
         assertThrows(IOException.class, () -> harvester().harvest(store, new ScanThreads(2, 2), false));
 
@@ -207,12 +207,20 @@ class ExternalRefsHarvesterTest {
     @Test
     void failedScanFlagsNothing() throws Exception {
         object("a", FOXML);
-        Files.createSymbolicLink(store.resolve("00/11/info%3Afedora%2Fuuid%3Agone"), store.resolve("missing"));
+        unreadable("gone");
         solr.staleRefs.add(staleRef("uuid:gone", "IMG_FULL"));
 
         assertThrows(IOException.class, () -> harvester().harvest(store, new ScanThreads(2, 2), false));
 
         assertEquals(List.of(), solr.orphaned());
+    }
+
+    /**
+     * A link to itself fails to read with "too many levels of symbolic links", unlike a deleted file, which is skipped.
+     */
+    private void unreadable(String uuid) throws IOException {
+        Path link = store.resolve("00/11/info%3Afedora%2Fuuid%3A" + uuid);
+        Files.createSymbolicLink(link, link);
     }
 
     private static SolrDocument staleRef(String pid, String ds) {

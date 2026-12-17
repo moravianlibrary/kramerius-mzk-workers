@@ -81,6 +81,21 @@ class ObjectScanTest {
     }
 
     @Test
+    void objectDeletedDuringTheScanIsSkipped() throws Exception {
+        object("a", FOXML, Instant.now());
+        // The walk sees the link like any object file, reading it then finds nothing, as for a deleted file
+        Files.createSymbolicLink(store.resolve("00/11/info%3Afedora%2Fuuid%3Adeleted"), store.resolve("missing"));
+        FakeHarvest harvest = new FakeHarvest(Instant.EPOCH);
+
+        long problems = ObjectScan.run(store, new ScanThreads(1, 1), false, null, List.of(), List.of(harvest));
+
+        assertEquals(0, problems);
+        assertEquals(List.of("uuid:a"), harvest.objects);
+        assertEquals(List.of(), harvest.corrupted);
+        assertEquals(List.of(true), harvest.ends);
+    }
+
+    @Test
     void oneFailedHarvestStillLetsTheOtherOneFinish() throws Exception {
         object("a", FOXML, Instant.now());
         FakeHarvest failing = new FakeHarvest(Instant.EPOCH);

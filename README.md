@@ -304,7 +304,7 @@ The worker needs the setup of both: `externalRefs.solrHost`, `alto.solrHost`, bo
 
 Without `since` or `full`, the walk starts from the earlier of the two last successful runs, and each harvest gets only the objects modified since its own. So the first `object-scan` after only external-refs has run reads the whole store for alto, but external-refs still indexes only what changed.
 
-If one harvest fails, for example because its Solr is down, the other one still sends its documents and records its run, and the process ends as `FAILED`. If the walk itself stops early or cannot read an object, neither records its run. Problems either harvest reports end the process as `WARNING`.
+If one harvest fails, for example because its Solr is down, the other one still sends its documents and records its run, and the process ends as `FAILED`. If the walk itself stops early or cannot read an object, neither records its run. An object deleted while the scan runs is not a read failure: it is logged and skipped. Problems either harvest reports end the process as `WARNING`.
 
 The [datastream store scan](#unreferenced-blobs) stays an `alto` run with `"scan": "datastreams"`.
 

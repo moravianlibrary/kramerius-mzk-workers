@@ -2,7 +2,10 @@ package cz.mzk.kramerius.harvest;
 
 import org.apache.solr.client.solrj.SolrServerException;
 import org.w3c.dom.Document;
+import org.xml.sax.ErrorHandler;
+import org.xml.sax.SAXParseException;
 
+import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -10,6 +13,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -36,6 +40,9 @@ import java.util.stream.Stream;
  * <p>Each harvest keeps its own state, so the walk starts from the earliest one, and a harvest gets only the objects
  * modified since its own last successful run. When one harvest fails, the others still finish and record their run,
  * unless the walk itself stopped early or could not read an object.</p>
+ *
+ * <p>An object deleted between the walk seeing it and a reader reading it is skipped, not failed: a scan of the whole
+ * store takes days, and the repository keeps deleting objects meanwhile. A deleted object has nothing to harvest.</p>
  */
 public final class ObjectScan {
 
@@ -43,10 +50,27 @@ public final class ObjectScan {
 
     public static final int MAX_QUEUED_TASKS = 10000;
 
+    // The parse errors are thrown and handed to the harvests, the default handler would also print them to stderr
+    private static final ErrorHandler SILENT_ERRORS = new ErrorHandler() {
+        @Override
+        public void warning(SAXParseException e) {
+        }
+
+        @Override
+        public void error(SAXParseException e) {
+        }
+
+        @Override
+        public void fatalError(SAXParseException e) throws SAXParseException {
+            throw e;
+        }
+    };
+
     private final List<? extends ObjectHarvest> harvests;
     private final List<Instant> since = new ArrayList<>();
     private final AtomicLong processed = new AtomicLong();
     private final AtomicLong failed = new AtomicLong();
+    private final AtomicLong deleted = new AtomicLong();
     private final AtomicBoolean stopped = new AtomicBoolean();
 
     private ObjectScan(List<? extends ObjectHarvest> harvests) {
@@ -84,7 +108,7 @@ public final class ObjectScan {
             readers.shutdown();
             readers.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
         }
-        LOGGER.info("Scan finished, read objects: " + processed.get());
+        LOGGER.info("Scan finished, read objects: " + processed.get() + ", deleted during the scan: " + deleted.get());
 
         // Every harvest sends what it has, also when another one failed
         boolean complete = failed.get() == 0 && !stopped.get();
@@ -238,6 +262,10 @@ public final class ObjectScan {
 
             @Override
             public FileVisitResult visitFileFailed(Path file, IOException e) {
+                if (e instanceof NoSuchFileException) {
+                    skipDeleted(file);
+                    return FileVisitResult.CONTINUE;
+                }
                 failed.incrementAndGet();
                 LOGGER.log(Level.SEVERE, "Failed to visit file: " + file, e);
                 return FileVisitResult.CONTINUE;
@@ -256,6 +284,9 @@ public final class ObjectScan {
         byte[] bytes;
         try {
             bytes = Files.readAllBytes(file);
+        } catch (NoSuchFileException e) {
+            skipDeleted(file);
+            return;
         } catch (IOException e) {
             failed.incrementAndGet();
             LOGGER.log(Level.SEVERE, "Failed to read object: " + pid, e);
@@ -266,7 +297,9 @@ public final class ObjectScan {
         try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
             factory.setNamespaceAware(true);
-            foxml = factory.newDocumentBuilder().parse(new ByteArrayInputStream(bytes));
+            DocumentBuilder builder = factory.newDocumentBuilder();
+            builder.setErrorHandler(SILENT_ERRORS);
+            foxml = builder.parse(new ByteArrayInputStream(bytes));
         } catch (Exception e) {
             due.forEach(harvest -> harvest.corrupted(pid, file, e));
             return;
@@ -277,5 +310,10 @@ public final class ObjectScan {
         if (count % 10000 == 0) {
             LOGGER.info("Read objects: " + count);
         }
+    }
+
+    private void skipDeleted(Path file) {
+        deleted.incrementAndGet();
+        LOGGER.warning("Skipping object deleted during the scan: " + file);
     }
 }
